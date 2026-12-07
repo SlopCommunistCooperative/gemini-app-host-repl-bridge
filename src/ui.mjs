@@ -1361,7 +1361,9 @@ export class FleetDashboardUI {
       const shellVal = n.default_shell || (n.type === "ssh" ? "login shell" : "—");
       const connText = n.connected_at
         ? "Connected " + formatRelativeTime(n.connected_at)
-        : (n.online ? "Ready" : "Offline");
+        : (n.online
+          ? (typeof n.latency_ms === "number" ? "Reachable · " + n.latency_ms + "ms" : "Ready")
+          : (n.probe_error ? "Offline · " + n.probe_error : "Offline"));
       const tagsHtml = (n.tags || []).map((t) =>
         '<span class="tag-chip" data-tag="' + esc(t) + '">#' + esc(t) + '</span>'
       ).join("");

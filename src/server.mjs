@@ -107,6 +107,7 @@ if (AGENT_MODE) {
   });
   rl.on("close", () => {
     nodeRegistry?.cleanupAll();
+    nodeRegistry?.cleanupAll();
     shellRuntime.cleanupAll();
     process.exit(0);
   });
@@ -447,6 +448,7 @@ if (AGENT_MODE) {
       console.log(`[host-repl-mcp] OAuth 2.1 enabled: ${origin}/.well-known/oauth-protected-resource`);
     }
     if (nodeRegistry?.enabled) {
+      nodeRegistry.startHealthProbes();
       const s = nodeRegistry.getSummary();
       console.log(`[host-repl-mcp] Hub mode enabled: ${s.total_nodes} configured node(s), default='${s.default_node}'`);
     }

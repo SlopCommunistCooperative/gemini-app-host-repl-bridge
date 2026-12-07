@@ -1,3 +1,4 @@
+import { probeSshBanner } from "../src/node-registry.mjs";
 import vm from "node:vm";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -288,6 +289,27 @@ async function run() {
     const localNode = fleetData.nodes.find((n) => n.type === "local");
     assert.ok(localNode?.default_shell, "local node should include default_shell");
     assert.ok(fleetData.audit.length >= 1);
+
+    console.log("10. Verify SSH banner probe distinguishes real SSH from immediate-close (e.g. dead frp backend)...");
+    const liveSsh = net.createServer((sock) => {
+      sock.write("SSH-2.0-OpenSSH_9.6\r\n");
+      sock.end();
+    });
+    const deadFrp = net.createServer((sock) => {
+      sock.end();
+    });
+    await new Promise((r) => liveSsh.listen(0, "127.0.0.1", r));
+    await new Promise((r) => deadFrp.listen(0, "127.0.0.1", r));
+    try {
+      const okRes = await probeSshBanner("user@127.0.0.1", liveSsh.address().port, 2000);
+      assert.equal(okRes.online, true);
+      const failRes = await probeSshBanner("user@127.0.0.1", deadFrp.address().port, 2000);
+      assert.equal(failRes.online, false);
+      assert.equal(failRes.error, "Closed before SSH banner");
+    } finally {
+      liveSsh.close();
+      deadFrp.close();
+    }
 
     console.log("ALL MULTI-NODE HUB TESTS PASSED!");
   } finally {

@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import { spawn } from "node:child_process";
 
@@ -7,6 +8,84 @@ const MAX_AGENT_BODY_BYTES = 10 * 1024 * 1024;
 const AGENT_HEARTBEAT_MS = 20_000;
 const DEFAULT_DISPATCH_TIMEOUT_MS = 60_000;
 const SSH_MAX_OUTPUT_BYTES = 65_536;
+const DEFAULT_PROBE_INTERVAL_MS = 30_000;
+const DEFAULT_PROBE_TIMEOUT_MS = 4_000;
+
+function parseSshHost(target) {
+  const raw = String(target || "").trim();
+  const atIdx = raw.lastIndexOf("@");
+  const hostPart = atIdx >= 0 ? raw.slice(atIdx + 1) : raw;
+  if (hostPart.startsWith("[") && hostPart.endsWith("]")) {
+    return hostPart.slice(1, -1);
+  }
+  return hostPart;
+}
+
+export function probeSshBanner(target, port = 22, timeoutMs = DEFAULT_PROBE_TIMEOUT_MS) {
+  const host = parseSshHost(target);
+  if (!host) {
+    return Promise.resolve({ online: false, latencyMs: null, error: "Invalid SSH target" });
+  }
+  return new Promise((resolve) => {
+    const startedAt = Date.now();
+    let settled = false;
+    let buf = "";
+
+    const finish = (online, error = null) => {
+      if (settled) return;
+      settled = true;
+      try {
+        socket.destroy();
+      } catch {
+        // ignore
+      }
+      resolve({
+        online,
+        latencyMs: Date.now() - startedAt,
+        error,
+      });
+    };
+
+    const socket = net.createConnection({ host, port: Number(port) || 22 });
+    socket.setTimeout(timeoutMs);
+
+    socket.on("data", (chunk) => {
+      buf += chunk.toString("utf8");
+      if (buf.includes("SSH-")) {
+        finish(true, null);
+      } else if (buf.length > 256) {
+        finish(false, "Invalid SSH banner");
+      }
+    });
+
+    socket.on("timeout", () => finish(false, "Timeout"));
+    socket.on("error", (err) => finish(false, err?.code || err?.message || "Connection error"));
+    socket.on("end", () => finish(false, "Closed before SSH banner"));
+    socket.on("close", () => finish(false, "Closed before SSH banner"));
+  });
+}
+
+async function probeHttpEndpoint(baseUrl, timeoutMs = DEFAULT_PROBE_TIMEOUT_MS) {
+  const startedAt = Date.now();
+  try {
+    const healthUrl = String(baseUrl || "").replace(/\/+$/, "") + "/health";
+    const res = await fetch(healthUrl, {
+      method: "GET",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const latencyMs = Date.now() - startedAt;
+    if (res.status < 500) {
+      return { online: true, latencyMs, error: null };
+    }
+    return { online: false, latencyMs, error: `HTTP ${res.status}` };
+  } catch (err) {
+    return {
+      online: false,
+      latencyMs: Date.now() - startedAt,
+      error: err?.name === "TimeoutError" ? "Timeout" : err?.cause?.code || err?.message || "Unreachable",
+    };
+  }
+}
 
 function timingSafeEqualStr(a, b) {
   const bufA = Buffer.from(String(a || ""), "utf8");
@@ -66,6 +145,12 @@ export class NodeRegistry {
 
     this.nodes = new Map();
     this.agentConnections = new Map();
+    this.probeStatus = new Map();
+    this.probeTimer = null;
+    const rawInterval = Number(env.HOST_REPL_PROBE_INTERVAL_MS);
+    this.probeIntervalMs = Number.isFinite(rawInterval) && rawInterval >= 0 ? rawInterval : DEFAULT_PROBE_INTERVAL_MS;
+    const rawTimeout = Number(env.HOST_REPL_PROBE_TIMEOUT_MS);
+    this.probeTimeoutMs = Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : DEFAULT_PROBE_TIMEOUT_MS;
     this.lastAgentInfo = new Map();
     this.pendingAgentCalls = new Map();
     this.httpSessions = new Map();
@@ -218,6 +303,10 @@ export class NodeRegistry {
 
     for (const id of removed) {
       this.lastAgentInfo.delete(id);
+      this.probeStatus.delete(id);
+    }
+    if (this.probeTimer) {
+      void this.probeAllRemoteNodes();
     }
 
     this.auditLogger?.write({
@@ -296,26 +385,34 @@ export class NodeRegistry {
           capabilities: caps,
         });
       } else if (cfg.type === "http") {
+        const probe = this.probeStatus.get(id);
         list.push({
           id,
           type: "http",
-          online: true,
+          online: probe ? probe.online : true,
           is_default: id === this.defaultNodeId,
           description: cfg.description,
           tags: cfg.tags,
           url: cfg.url,
+          last_checked_at: probe?.checkedAt || null,
+          latency_ms: probe?.online ? probe.latencyMs : null,
+          probe_error: probe && !probe.online ? probe.error : null,
           capabilities: ["shell_exec", "shell_bg", "js_eval", "host_status"],
         });
       } else if (cfg.type === "ssh") {
+        const probe = this.probeStatus.get(id);
         list.push({
           id,
           type: "ssh",
-          online: true,
+          online: probe ? probe.online : true,
           is_default: id === this.defaultNodeId,
           description: cfg.description,
           tags: cfg.tags,
           target: cfg.target,
           port: cfg.port || 22,
+          last_checked_at: probe?.checkedAt || null,
+          latency_ms: probe?.online ? probe.latencyMs : null,
+          probe_error: probe && !probe.online ? probe.error : null,
           capabilities: ["shell_exec", "shell_session_reset", "host_status"],
         });
       }
@@ -819,7 +916,51 @@ export class NodeRegistry {
     });
   }
 
+  async probeNode(id) {
+    const cfg = this.nodes.get(id);
+    if (!cfg || (cfg.type !== "ssh" && cfg.type !== "http")) return null;
+    const res =
+      cfg.type === "ssh"
+        ? await probeSshBanner(cfg.target, cfg.port || 22, this.probeTimeoutMs)
+        : await probeHttpEndpoint(cfg.url, this.probeTimeoutMs);
+    if (this.nodes.get(id) === cfg) {
+      this.probeStatus.set(id, {
+        ...res,
+        checkedAt: new Date().toISOString(),
+      });
+    }
+    return this.probeStatus.get(id) || null;
+  }
+
+  async probeAllRemoteNodes() {
+    const ids = [];
+    for (const [id, cfg] of this.nodes.entries()) {
+      if (cfg.type === "ssh" || cfg.type === "http") {
+        ids.push(id);
+      }
+    }
+    if (ids.length === 0) return;
+    await Promise.allSettled(ids.map((id) => this.probeNode(id)));
+  }
+
+  startHealthProbes() {
+    if (!this.enabled || this.probeTimer || !(this.probeIntervalMs > 0)) return;
+    void this.probeAllRemoteNodes();
+    this.probeTimer = setInterval(() => {
+      void this.probeAllRemoteNodes();
+    }, this.probeIntervalMs);
+    this.probeTimer.unref();
+  }
+
+  stopHealthProbes() {
+    if (this.probeTimer) {
+      clearInterval(this.probeTimer);
+      this.probeTimer = null;
+    }
+  }
+
   cleanupAll() {
+    this.stopHealthProbes();
     for (const [, conn] of this.agentConnections.entries()) {
       clearInterval(conn.heartbeat);
       if (!conn.res.writableEnded) {
