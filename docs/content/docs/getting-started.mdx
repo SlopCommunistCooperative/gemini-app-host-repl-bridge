@@ -25,7 +25,25 @@ You run the uninstall script to remove the service:
 bash scripts/uninstall.sh
 ```
 
-## Manual Setup (Linux, Windows, or Custom macOS)
+## Windows Quick Install
+
+You clone the repository and run the PowerShell install script (supports `pnpm`, `npm`, or `bun`):
+
+```powershell
+git clone https://github.com/SlopCommunistCooperative/gemini-app-host-repl-bridge.git
+cd gemini-app-host-repl-bridge
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+```
+
+The script generates a Bearer token in `%USERPROFILE%\.local\share\host-repl-mcp\token`, creates `bridge.cmd`, registers a Scheduled Task (`HostReplMcp`) on `127.0.0.1:18766`, and runs an end-to-end self-test.
+
+You run the uninstall script to remove the Scheduled Task and state directory:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1
+```
+
+## Manual Setup (Linux, or Custom macOS / Windows)
 
 You clone the repository and build the project:
 

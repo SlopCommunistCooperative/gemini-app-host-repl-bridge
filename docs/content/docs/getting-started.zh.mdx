@@ -25,7 +25,25 @@ bash scripts/install.sh
 bash scripts/uninstall.sh
 ```
 
-## 手动构建（Linux、Windows 或自定义 macOS）
+## Windows 一键安装
+
+你克隆仓库并运行 PowerShell 安装脚本（支持 `pnpm`、`npm` 或 `bun`）：
+
+```powershell
+git clone https://github.com/SlopCommunistCooperative/gemini-app-host-repl-bridge.git
+cd gemini-app-host-repl-bridge
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+```
+
+安装脚本会在 `%USERPROFILE%\.local\share\host-repl-mcp\token` 生成随机 Bearer Token，创建 `bridge.cmd`，注册 Windows 计划任务（`HostReplMcp`）监听 `127.0.0.1:18766`，并运行端到端自检。
+
+你可以运行卸载脚本移除该计划任务与状态目录：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1
+```
+
+## 手动构建（Linux 或自定义 macOS / Windows）
 
 你克隆仓库并构建项目：
 

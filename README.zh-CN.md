@@ -6,10 +6,20 @@
 
 ## 快速开始
 
+**macOS：**
+
 ```bash
 git clone https://github.com/SlopCommunistCooperative/gemini-app-host-repl-bridge.git
 cd gemini-app-host-repl-bridge
 bash scripts/install.sh
+```
+
+**Windows（PowerShell）：**
+
+```powershell
+git clone https://github.com/SlopCommunistCooperative/gemini-app-host-repl-bridge.git
+cd gemini-app-host-repl-bridge
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
 完整使用文档见项目文档站（`docs/`，支持中英文双语）。
@@ -88,7 +98,7 @@ npm run lint      # Biome 代码检查与格式校验
 - 审计日志：`~/.local/share/host-repl-mcp/audit.jsonl`（设置 `HOST_REPL_AUDIT=0` 关闭）
 - 后台任务退出邮件唤醒（可选）：在 Hub 配置 `HOST_REPL_SMTP_USER`、`HOST_REPL_SMTP_PASS`、`HOST_REPL_WAKE_TO`（可选 `HOST_REPL_SMTP_HOST`、`HOST_REPL_SMTP_PORT`、`HOST_REPL_WAKE_FROM_NAME`）即可开启 `shell_bg_start(..., notify_on_exit: true)` 回调
 - 直接 stdio 模式：`npm run stdio`（或 `node dist/cli/server.js --stdio`）
-- 卸载：`bash scripts/uninstall.sh`
+- 卸载：`bash scripts/uninstall.sh`（macOS）或 `powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1`（Windows）
 
 ## 远程 MCP（OAuth 2.1）与控制面板
 

@@ -6,10 +6,20 @@ Node.js 22+ (TypeScript / ESM) loopback HTTP-to-stdio MCP bridge providing host 
 
 ## Quick Start
 
+**macOS:**
+
 ```bash
 git clone https://github.com/SlopCommunistCooperative/gemini-app-host-repl-bridge.git
 cd gemini-app-host-repl-bridge
 bash scripts/install.sh
+```
+
+**Windows (PowerShell):**
+
+```powershell
+git clone https://github.com/SlopCommunistCooperative/gemini-app-host-repl-bridge.git
+cd gemini-app-host-repl-bridge
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
 ## Development
@@ -85,7 +95,7 @@ Inside `js_eval`, use the global `mcp` object (lazy-connected, cached in `cache/
 - Audit log: `~/.local/share/host-repl-mcp/audit.jsonl` (disable with `HOST_REPL_AUDIT=0`)
 - Wake-on-exit SMTP (optional): set `HOST_REPL_SMTP_USER`, `HOST_REPL_SMTP_PASS`, and `HOST_REPL_WAKE_TO` (optional `HOST_REPL_SMTP_HOST`, `HOST_REPL_SMTP_PORT`, `HOST_REPL_WAKE_FROM_NAME`) on the Hub to enable `shell_bg_start(..., notify_on_exit: true)` callbacks
 - Direct stdio mode: `npm run stdio` (or `node dist/cli/server.js --stdio`)
-- Uninstall: `bash scripts/uninstall.sh`
+- Uninstall: `bash scripts/uninstall.sh` (macOS) or `powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1` (Windows)
 
 ## Remote MCP (OAuth 2.1) & Dashboard
 
