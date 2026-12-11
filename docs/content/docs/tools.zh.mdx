@@ -5,7 +5,7 @@ description: 宿主机 Shell、后台任务、Node.js REPL 与状态查询工具
 
 Host REPL Bridge 提供 8 个核心 MCP 工具。多节点 Hub 模式额外提供 `list_nodes` 和 `read_image`。
 
-## Shell 工具
+## Shell
 
 ### `shell_exec`
 
@@ -26,14 +26,14 @@ Host REPL Bridge 提供 8 个核心 MCP 工具。多节点 Hub 模式额外提�
 
 `shell_session_reset` 清除指定 Shell 会话保存的 `cwd` 和 `env`。你传入 `session_id: "*"` 来清除全部 Shell 会话。
 
-### `shell_bg_start`、`shell_bg_status`、`shell_bg_input`、`shell_bg_kill`
+## 后台任务
 
-- `shell_bg_start` 启动一个后台命令并返回 `job_id` 和 `pid`。你传入 `pty: true` 时，该工具通过 `node-pty` 分配伪终端，以支持 `sudo`、`ssh` 或 TOTP 校验等交互式提示。如果 `node-pty` 加载失败，`shell_bg_start` 会直接返回错误。
+- `shell_bg_start` 启动一个后台命令并返回 `job_id` 和 `pid`。你传入 `pty: true` 时，该工具通过 `node-pty` 分配伪终端，以支持 `sudo`、`ssh` 或 TOTP 校验等交互式提示。如果 `node-pty` 加载失败，`shell_bg_start` 直接返回错误。
 - `shell_bg_status` 返回指定 `job_id` 的状态、近期输出及可选的 `wake` 投递状态；你省略 `job_id` 时，该工具列出全部后台任务。
 - `shell_bg_input` 向运行中的后台任务写入文本、密码、TOTP 验证码或控制字符，并返回 `wait_ms` 窗口内产生的新增输出。
 - `shell_bg_kill` 向指定后台任务发送 `SIGTERM`、`SIGKILL`、`SIGINT` 或 `SIGHUP` 信号。
 
-#### 交互式 PTY 模式（`pty` 与 `shell_bg_input`）
+### PTY 交互
 
 你使用 `shell_bg_start(..., pty: true)` 启动交互式任务，并使用 `shell_bg_input` 发送后续输入：
 
@@ -45,20 +45,21 @@ Host REPL Bridge 提供 8 个核心 MCP 工具。多节点 Hub 模式额外提�
 | `wait_ms` | `number` | `shell_bg_input` 在写入后最多等待该毫秒数以收集新输出（默认 `1500`，上限 `30000`）。 |
 | `sensitive` | `boolean` | 你设置 `sensitive: true` 时，`shell_bg_input` 在审计日志中将 `input` 替换为 `[REDACTED]`。 |
 
-#### 退出邮件唤醒回调（`notify_on_exit`）
+### 退出邮件唤醒
 
-当长程后台任务需要在用户离开后自动唤醒原会话继续执行时，可在调用 `shell_bg_start` 时传入 `notify_on_exit: true`（需先在 Hub 配置 SMTP 环境变量，见[配置说明](/zh/docs/configuration#后台任务退出邮件唤醒smtp)）：
+你在调用 `shell_bg_start` 时传入 `notify_on_exit: true`，即可在长程后台任务结束后通过邮件自动唤醒原会话（需先在 Hub 配置 SMTP 环境变量，参见[配置说明](/zh/docs/configuration#后台任务退出邮件唤醒smtp)）：
 
 | 参数 | 类型 | 说明 |
 | --- | --- | --- |
-| `notify_on_exit` | `boolean` | 设为 `true` 时，任务退出后由 Hub 立即发送标题为 `[REPL-DONE:<job_id>]` 的唤醒邮件。若未配置 SMTP，会在启动进程前直接 fail-fast 报错。 |
-| `wake_note` | `string` | 可选的续跑指令或上下文备注，会嵌入唤醒邮件正文中。 |
-| `wake_tail_bytes` | `number` | 邮件中附带的 stdout/stderr 尾部最大字节数（默认 `8192`，上限 `32768`）。 |
+| `notify_on_exit` | `boolean` | 你将该值设为 `true` 时，Hub 在任务退出后立即发送标题为 `[REPL-DONE:<job_id>]` 的唤醒邮件。如果 Hub 未配置 SMTP，`shell_bg_start` 在启动进程前直接报错。 |
+| `wake_note` | `string` | Hub 将这段可选的续跑指令或上下文备注嵌入唤醒邮件正文。 |
+| `wake_tail_bytes` | `number` | Hub 将邮件中附带的 stdout/stderr 尾部限制为该字节数（默认 `8192`，上限 `32768`）。 |
 
 本机与远端节点的统一行为：
-- **本机节点**：直接监听子进程 `close` 事件，待 stdout/stderr 完全刷完后即刻发信。
-- **远端节点**：Hub 在转发 `shell_bg_start` 前自动剥离唤醒参数，随后在 Hub 侧后台轮询 `shell_bg_status` 直至 `running: false`，再由 Hub 统一发信（远端 Agent 无需任何 SMTP 配置）。
-- **按任务隔离的临时 Gmail 监听**：`shell_bg_start` 会在返回值的 `wake.gmail_filter` 中直接给出精准过滤条件（如 `from:me to:me subject:"[REPL-DONE:bg_18f25dd3]"`）。在当前 Gemini Task 会话中用该过滤条件创建一条带 `end_time` 过期兜底的临时邮件监听，任务完成后即可精准唤醒原会话（保留完整上下文），并在续跑后将临时排程标记为已完成以释放配额。
+
+- **本机节点**：服务端监听子进程 `close` 事件，在 stdout/stderr 完全刷完后立即发信。
+- **远端节点**：Hub 在转发 `shell_bg_start` 前剥离唤醒参数，并在 Hub 侧后台轮询 `shell_bg_status` 直至 `running: false`，随后由 Hub 统一发信（远端 Agent 无需配置 SMTP）。
+- **按任务隔离的临时 Gmail 监听**：`shell_bg_start` 在返回值的 `wake.gmail_filter` 中提供精准过滤条件（例如 `from:me to:me subject:"[REPL-DONE:bg_18f25dd3]"`）。你在当前 Gemini Task 会话中用该过滤条件创建带 `end_time` 过期兜底的临时邮件监听，待任务完成后唤醒原会话并保留完整上下文，续跑后将临时排程标记为已完成以释放配额。
 
 ## Node.js REPL
 
@@ -84,17 +85,13 @@ Host REPL Bridge 提供 8 个核心 MCP 工具。多节点 Hub 模式额外提�
 
 ## 图片读取
 
-### `read_image`
-
 `read_image` 从目标宿主机读取本地图片文件（上限 20 MiB），并以原生 MCP `image` 内容块返回，同时支持 Node.js、Go/Android Agent 与 SSH 节点。
 
 | 参数 | 类型 | 说明 |
 | --- | --- | --- |
 | `path` | `string`（必填） | 目标宿主机上的图片文件路径（支持 `~`）。 |
-| `mime_type` | `string` | 可选 MIME 类型覆盖；省略时根据文件头魔数和扩展名自动识别（支持 PNG、JPEG、WebP、GIF、BMP、SVG）。 |
+| `mime_type` | `string` | 可选 MIME 类型覆盖；你省略该参数时，服务端根据文件头魔数和扩展名自动识别（支持 PNG、JPEG、WebP、GIF、BMP、SVG）。 |
 
 ## 宿主机状态
-
-### `host_status`
 
 `host_status` 返回宿主机系统信息、Node.js 版本、主机名、用户名、运行时长、活跃会话、后台任务以及已配置的上游 MCP 服务状态。

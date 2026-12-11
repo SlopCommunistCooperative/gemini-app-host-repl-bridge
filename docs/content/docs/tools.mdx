@@ -5,7 +5,7 @@ description: Reference for shell execution, background jobs, Node.js REPL, and h
 
 Host REPL Bridge exposes 8 core MCP tools. Hub mode adds `list_nodes` and `read_image`.
 
-## Shell Tools
+## Shell
 
 ### `shell_exec`
 
@@ -26,14 +26,14 @@ Host REPL Bridge exposes 8 core MCP tools. Hub mode adds `list_nodes` and `read_
 
 `shell_session_reset` clears the saved `cwd` and `env` for a shell session. You pass `session_id: "*"` to clear all shell sessions.
 
-### `shell_bg_start`, `shell_bg_status`, `shell_bg_input`, `shell_bg_kill`
+## Background Jobs
 
 - `shell_bg_start` starts a background command and returns its `job_id` and `pid`. You pass `pty: true` to allocate a pseudo-terminal via `node-pty` for interactive prompts such as `sudo`, `ssh`, or TOTP verification. If `node-pty` fails to load, `shell_bg_start` throws an error immediately.
 - `shell_bg_status` returns the status, recent output, and optional `wake` delivery status of one `job_id`, or lists all jobs when you omit `job_id`.
 - `shell_bg_input` writes text, passwords, TOTP codes, or control sequences to a running background job and returns the incremental output produced during `wait_ms`.
 - `shell_bg_kill` sends `SIGTERM`, `SIGKILL`, `SIGINT`, or `SIGHUP` to a background job.
 
-#### Interactive PTY Mode (`pty` & `shell_bg_input`)
+### Interactive PTY
 
 You start an interactive job with `shell_bg_start(..., pty: true)`, and you send follow-up responses with `shell_bg_input`:
 
@@ -45,20 +45,21 @@ You start an interactive job with `shell_bg_start(..., pty: true)`, and you send
 | `wait_ms` | `number` | `shell_bg_input` waits up to this many milliseconds for new output after writing (default `1500`, max `30000`). |
 | `sensitive` | `boolean` | `shell_bg_input` replaces `input` with `[REDACTED]` in audit logs when you set `sensitive: true`. |
 
-#### Wake-on-Exit Email Callback (`notify_on_exit`)
+### Wake-on-Exit Email
 
-For long-running commands where an AI session should resume automatically after the user leaves, pass `notify_on_exit: true` to `shell_bg_start` (requires Hub SMTP variables in [Configuration](/en/docs/configuration#background-job-wake-on-exit-smtp)):
+You pass `notify_on_exit: true` to `shell_bg_start` so the Hub resumes your AI session by email after a long-running command finishes (you configure Hub SMTP variables first in [Configuration](/en/docs/configuration#background-job-wake-on-exit-smtp)):
 
 | Parameter | Type | Description |
 | --- | --- | --- |
-| `notify_on_exit` | `boolean` | When `true`, the Hub sends a wake-up email (`[REPL-DONE:<job_id>]`) as soon as the job exits. Fails fast before spawning if SMTP is not configured. |
-| `wake_note` | `string` | Optional continuation instructions or context embedded in the wake-up email body. |
-| `wake_tail_bytes` | `number` | Max trailing bytes of stdout/stderr included in the wake-up email (default `8192`, max `32768`). |
+| `notify_on_exit` | `boolean` | The Hub sends a wake-up email (`[REPL-DONE:<job_id>]`) as soon as the job exits when you set this value to `true`. `shell_bg_start` fails fast before spawning if SMTP is not configured. |
+| `wake_note` | `string` | The Hub embeds these optional continuation instructions or context notes in the wake-up email body. |
+| `wake_tail_bytes` | `number` | The Hub caps trailing stdout/stderr in the wake-up email at this byte limit (default `8192`, max `32768`). |
 
 How it works across local and remote nodes:
-- **Local node**: attaches directly to the child process `close` event so stdout/stderr flush completely before sending.
-- **Remote nodes**: the Hub strips wake parameters before forwarding `shell_bg_start`, polls `shell_bg_status` in the background until `running: false`, and sends the email from the Hub (no SMTP credentials needed on remote agents).
-- **Ephemeral per-job Gmail monitor**: `shell_bg_start` returns `wake.gmail_filter` (for example `from:me to:me subject:"[REPL-DONE:bg_18f25dd3]"`). Pair it with a temporary per-job Gmail monitor in the current Gemini Task session (with an expiration `end_time`) so the original session wakes up with full context intact and marks the temporary schedule completed after resuming.
+
+- **Local node**: The server attaches directly to the child process `close` event so stdout/stderr flush completely before sending.
+- **Remote nodes**: The Hub strips wake parameters before forwarding `shell_bg_start`, polls `shell_bg_status` in the background until `running: false`, and sends the email from the Hub (remote agents need no SMTP credentials).
+- **Ephemeral per-job Gmail monitor**: `shell_bg_start` returns `wake.gmail_filter` (for example `from:me to:me subject:"[REPL-DONE:bg_18f25dd3]"`). You pair it with a temporary per-job Gmail monitor in the current Gemini Task session (with an expiration `end_time`) so the original session wakes up with full context intact and marks the temporary schedule completed after resuming.
 
 ## Node.js REPL
 
@@ -84,17 +85,13 @@ You call `emitImage(input, mimeType?)` inside `js_eval` to attach an image direc
 
 ## Images
 
-### `read_image`
-
 `read_image` reads an image file from the target host (up to 20 MiB) and returns it as a native MCP image content block. It works on Node.js, Go/Android agent, and SSH nodes.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
-| `path` | `string` (required) | Path to the image file on the target host (supports `~`). |
-| `mime_type` | `string` | Optional MIME type override. The server auto-detects PNG, JPEG, WebP, GIF, BMP, and SVG when omitted. |
+| `path` | `string` (required) | The server reads the image file from this path on the target host (supports `~`). |
+| `mime_type` | `string` | Optional MIME type override. The server auto-detects PNG, JPEG, WebP, GIF, BMP, and SVG when you omit this value. |
 
 ## Host Status
-
-### `host_status`
 
 `host_status` returns the host OS, Node.js version, hostname, user, uptime, active sessions, background jobs, and configured upstream MCP servers.
