@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -238,5 +239,124 @@ func TestAgentStreamEndToEnd(t *testing.T) {
 		}
 	default:
 		t.Fatalf("did not receive X-Node-Info header")
+	}
+}
+
+func writeServerWsTextFrame(conn io.Writer, text string) error {
+	payload := []byte(text)
+	n := len(payload)
+	header := make([]byte, 0, 10)
+	header = append(header, 0x81)
+	switch {
+	case n <= 125:
+		header = append(header, byte(n))
+	case n <= 65535:
+		header = append(header, 126, byte(n>>8), byte(n))
+	default:
+		return fmt.Errorf("payload too large: %d", n)
+	}
+	if _, err := conn.Write(header); err != nil {
+		return err
+	}
+	_, err := conn.Write(payload)
+	return err
+}
+
+func TestAgentWebSocketEndToEnd(t *testing.T) {
+	const token = "test-ws-token"
+	resultsCh := make(chan wsResultMessage, 4)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/agent/ws" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		wsKey := r.Header.Get("Sec-WebSocket-Key")
+		if wsKey == "" {
+			http.Error(w, "missing key", http.StatusBadRequest)
+			return
+		}
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			http.Error(w, "hijack unsupported", http.StatusInternalServerError)
+			return
+		}
+		conn, rw, err := hj.Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+
+		accept := computeWebSocketAccept(wsKey)
+		_, _ = fmt.Fprintf(rw, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", accept)
+		_ = rw.Flush()
+
+		_ = writeServerWsTextFrame(conn, `{"type":"ready","node_id":"mi18"}`)
+		_ = writeServerWsTextFrame(conn, `{"type":"call","req_id":"ws_1","tool":"shell_exec","args":{"command":"echo ws_ok"}}`)
+		_ = writeServerWsTextFrame(conn, `{"type":"call","req_id":"ws_2","tool":"host_status","args":{}}`)
+
+		ws := &wsConn{conn: conn, br: rw.Reader, readTimeout: 5 * time.Second}
+		for {
+			op, payload, err := ws.ReadMessage()
+			if err != nil {
+				return
+			}
+			if op != wsOpText {
+				continue
+			}
+			if string(payload) == "ping" {
+				_ = writeServerWsTextFrame(conn, "pong")
+				continue
+			}
+			var res wsResultMessage
+			if json.Unmarshal(payload, &res) == nil && res.Type == "result" {
+				resultsCh <- res
+			}
+		}
+	}))
+	defer srv.Close()
+
+	rt := NewShellRuntime()
+	client, err := NewAgentClient(AgentConfig{
+		HubURL:         srv.URL,
+		NodeToken:      token,
+		NodeID:         "mi18",
+		Transport:      "ws",
+		ReadTimeout:    5 * time.Second,
+		WsPingInterval: 5 * time.Second,
+	}, rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	go func() {
+		_ = client.Run(ctx)
+	}()
+
+	got := map[string]wsResultMessage{}
+	for len(got) < 2 {
+		select {
+		case r := <-resultsCh:
+			got[r.ReqID] = r
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for ws results, got %d", len(got))
+		}
+	}
+
+	if got["ws_1"].McpResult == nil || got["ws_1"].McpResult.IsError {
+		t.Fatalf("expected ws_1 success, got %+v", got["ws_1"])
+	}
+	if !strings.Contains(got["ws_1"].McpResult.Content[0].Text, "ws_ok") {
+		t.Fatalf("expected ws_ok in output, got %s", got["ws_1"].McpResult.Content[0].Text)
+	}
+	if got["ws_2"].McpResult == nil || got["ws_2"].McpResult.IsError {
+		t.Fatalf("expected ws_2 success, got %+v", got["ws_2"])
 	}
 }

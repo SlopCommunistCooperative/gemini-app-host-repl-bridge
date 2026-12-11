@@ -52,7 +52,9 @@ func main() {
 		connectURL  string
 		nodeToken   string
 		nodeID      string
+		transport   string
 		readTimeout int
+		wsPingMs    int
 		insecure    bool
 		showVersion bool
 	)
@@ -61,7 +63,9 @@ func main() {
 	flag.StringVar(&connectURL, "connect", "", "Hub URL (or HOST_REPL_HUB_URL)")
 	flag.StringVar(&nodeToken, "token", "", "Agent bearer token (or HOST_REPL_NODE_TOKEN)")
 	flag.StringVar(&nodeID, "node-id", "", "Optional node ID hint (or HOST_REPL_NODE_ID)")
-	flag.IntVar(&readTimeout, "read-timeout", 0, "SSE idle read timeout in seconds (default 65)")
+	flag.StringVar(&transport, "transport", "", "Transport mode: auto, ws, or sse (or HOST_REPL_AGENT_TRANSPORT)")
+	flag.IntVar(&readTimeout, "read-timeout", 0, "Idle read timeout in seconds (default 65)")
+	flag.IntVar(&wsPingMs, "ws-ping-ms", 0, "WebSocket ping interval in milliseconds (default 30000)")
 	flag.BoolVar(&insecure, "insecure", false, "Skip TLS certificate verification")
 	flag.BoolVar(&showVersion, "version", false, "Print version and exit")
 	flag.Parse()
@@ -86,6 +90,9 @@ func main() {
 	if nodeID == "" {
 		nodeID = os.Getenv("HOST_REPL_NODE_ID")
 	}
+	if transport == "" {
+		transport = os.Getenv("HOST_REPL_AGENT_TRANSPORT")
+	}
 	if readTimeout <= 0 {
 		if v := strings.TrimSpace(os.Getenv("HOST_REPL_READ_TIMEOUT_SEC")); v != "" {
 			if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -96,6 +103,16 @@ func main() {
 	if readTimeout <= 0 {
 		readTimeout = 65
 	}
+	if wsPingMs <= 0 {
+		if v := strings.TrimSpace(os.Getenv("HOST_REPL_WS_PING_MS")); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				wsPingMs = n
+			}
+		}
+	}
+	if wsPingMs <= 0 {
+		wsPingMs = 30000
+	}
 	if !insecure && strings.EqualFold(strings.TrimSpace(os.Getenv("HOST_REPL_INSECURE")), "1") {
 		insecure = true
 	}
@@ -105,7 +122,9 @@ func main() {
 		HubURL:             connectURL,
 		NodeToken:          nodeToken,
 		NodeID:             nodeID,
+		Transport:          transport,
 		ReadTimeout:        time.Duration(readTimeout) * time.Second,
+		WsPingInterval:     time.Duration(wsPingMs) * time.Millisecond,
 		InsecureSkipVerify: insecure,
 	}, rt)
 	if err != nil {
