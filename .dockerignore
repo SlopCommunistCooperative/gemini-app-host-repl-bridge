@@ -1,0 +1,13 @@
+.git
+.github
+.gitignore
+node_modules
+dist
+docs
+agent-go
+android
+worker
+test
+*.log
+pnpm-lock.yaml
+pnpm-workspace.yaml

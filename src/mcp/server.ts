@@ -283,7 +283,9 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
   const wakeManager = deps.bgWakeManager ?? new BgWakeManager({ auditLogger });
   const resolvedLocalNodeId =
     deps.localNodeId ??
-    (hubEnabled && nodeRegistry ? nodeRegistry.resolveNodeId(undefined) : "local");
+    (hubEnabled && nodeRegistry
+      ? (nodeRegistry.localNodeId ?? nodeRegistry.defaultNodeId ?? "local")
+      : "local");
   const executeLocal = createLocalToolExecutor({
     ...deps,
     bgWakeManager: wakeManager,

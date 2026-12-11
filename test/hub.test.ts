@@ -232,4 +232,27 @@ describe("Multi-node Hub (NodeRegistry)", () => {
     expect(parsed.ok).toBe(true);
     expect(parsed.result).toBe("'from-http-7'");
   });
+
+  it("initializes createMcpServer cleanly when local_node is false and no remote nodes exist yet", () => {
+    const dir = makeTmpDir();
+    const cfgPath = path.join(dir, "nodes.json");
+    fs.writeFileSync(cfgPath, JSON.stringify({ local_node: false, nodes: [] }));
+
+    const registry = new NodeRegistry({ configPath: cfgPath, probeIntervalMs: 0 });
+    expect(registry.enabled).toBe(true);
+    expect(registry.localNodeId).toBeNull();
+    expect(registry.defaultNodeId).toBeNull();
+    expect(registry.listNodes().total).toBe(0);
+    expect(() => registry.resolveNodeId()).toThrow(/No target node specified/);
+
+    const shellRuntime = new ShellRuntime();
+    cleanups.push(() => shellRuntime.cleanupAll());
+    const jsRepl = new JsReplRuntime();
+    const mcpServer = createMcpServer({
+      shellRuntime,
+      jsRepl,
+      nodeRegistry: registry,
+    });
+    expect(mcpServer).toBeTruthy();
+  });
 });

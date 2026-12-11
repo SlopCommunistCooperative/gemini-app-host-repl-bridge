@@ -72,6 +72,35 @@ node dist/cli/server.js
 - `nodes.json` 中的静态节点始终优先于同名动态节点。
 - 修改 `nodes.json` 后向 Hub 进程发送 `kill -HUP <pid>`，Hub 会热重载静态配置，同时保留已注册的动态节点与未受影响的在线连接。
 
+### 使用 Docker 启动
+
+GitHub Container Registry 提供预构建的多架构（`linux/amd64`、`linux/arm64`）镜像，用于快速部署中心 Hub。镜像默认通过 `HOST_REPL_NODES_CONFIG` 读取 `/data/nodes.json`。
+
+你在 `nodes.json` 中设置 `"local_node": false`，即可运行纯 Hub 与 WebUI，不将容器自身暴露为本地执行节点：
+
+```json
+{
+  "local_node": false,
+  "nodes": []
+}
+```
+
+你执行 `docker run` 启动容器：
+
+```bash
+docker run -d --name host-repl-hub \
+  -p 18766:18766 \
+  -v host-repl-hub-data:/data \
+  -v /path/to/nodes.json:/data/nodes.json:ro \
+  -e HOST_REPL_PUBLIC_URL=https://hub.example.com \
+  -e HOST_REPL_OAUTH_ENABLED=1 \
+  -e HOST_REPL_OAUTH_PASSWORD="your-strong-password" \
+  -e HOST_REPL_ENROLL_TOKEN="your-shared-enroll-token" \
+  ghcr.io/slopcommunistcooperative/gemini-app-host-repl-bridge:latest
+```
+
+当 `/data/token` 不存在时，入口脚本自动生成随机 Bearer Token、写入 `/data/token` 并输出到 `stderr`。你挂载 `/data` 目录以在容器重建后保留 `/data/token`、动态节点记录、OAuth 状态与审计日志。
+
 ## 3. 连接远端 Agent
 
 ### 方式 A：单条命令自动注册（推荐）
