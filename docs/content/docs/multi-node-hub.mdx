@@ -99,11 +99,11 @@ docker run -d --name host-repl-hub \
   ghcr.io/slopcommunistcooperative/gemini-app-host-repl-bridge:latest
 ```
 
-The entrypoint generates a random bearer token at `/data/token` and prints it to `stderr` when `/data/token` does not exist. You mount `/data` to persist `/data/token`, dynamic nodes, OAuth state, and audit logs across container restarts. The image bundles a standalone `agent.js` and serves it at `GET /agent.js` so new worker machines download the agent directly from the Hub.
+The entrypoint generates a random bearer token at `/data/token` and prints it to `stderr` when `/data/token` does not exist. You mount `/data` to persist `/data/token`, dynamic nodes, OAuth state, and audit logs across container restarts.
 
 ## 3. Connect Remote Agents
 
-You download the prebuilt standalone `agent.js` from your Hub's `GET /agent.js` endpoint on any machine with Node.js >= 22, without cloning the repository or installing dependencies.
+You download standalone `agent.js` from the Hub's `GET /agent.js` endpoint (Node.js >= 22). The bundle omits the native `@lydell/node-pty` addon; you run `npm install @lydell/node-pty` in the `agent.js` directory only if you need `pty: true`.
 
 ### Option A: One-command auto-enrollment (recommended)
 

@@ -99,11 +99,11 @@ docker run -d --name host-repl-hub \
   ghcr.io/slopcommunistcooperative/gemini-app-host-repl-bridge:latest
 ```
 
-当 `/data/token` 不存在时，入口脚本自动生成随机 Bearer Token、写入 `/data/token` 并输出到 `stderr`。你挂载 `/data` 目录以在容器重建后保留 `/data/token`、动态节点记录、OAuth 状态与审计日志。镜像同时内置单文件版 `agent.js` 并通过 `GET /agent.js` 提供下载，新节点机器可直接从 Hub 获取 Agent。
+当 `/data/token` 不存在时，入口脚本自动生成随机 Bearer Token、写入 `/data/token` 并输出到 `stderr`。你挂载 `/data` 目录以在容器重建后保留 `/data/token`、动态节点记录、OAuth 状态与审计日志。
 
 ## 3. 连接远端 Agent
 
-你在任意装有 Node.js >= 22 的机器上直接通过 Hub 的 `GET /agent.js` 接口下载单文件版 `agent.js`，无需克隆仓库或安装依赖。
+你从 Hub 的 `GET /agent.js` 下载单文件 `agent.js`（需 Node.js >= 22）。该文件不含原生插件 `@lydell/node-pty`；如需 `pty: true`，你在 `agent.js` 同目录执行 `npm install @lydell/node-pty`。
 
 ### 方式 A：单条命令自动注册（推荐）
 
