@@ -119,6 +119,35 @@ Run one central Hub with OAuth 2.1 and connect multiple machines (macOS, Windows
    The dashboard draws each machine from its `tags`: `laptop`, `desktop`, `tablet`, `phone` or `server`. Without one it goes by the platform.
 3. Connect reverse-tunnel agents via `node dist/cli/agent.js --connect https://your-hub.example.com` (supports WebSocket `/agent/ws` with automatic SSE `/agent/stream` fallback; override with `--transport ws|sse|auto`).
 
+### Docker (Hub + WebUI)
+
+GitHub Container Registry hosts prebuilt multi-arch (`linux/amd64`, `linux/arm64`) images for Hub deployment. The image reads `/data/nodes.json` through `HOST_REPL_NODES_CONFIG`.
+
+You set `"local_node": false` in `nodes.json` to run a pure Hub and WebUI without local execution inside the container:
+
+```json
+{
+  "local_node": false,
+  "nodes": []
+}
+```
+
+You start the container with `docker run`:
+
+```bash
+docker run -d --name host-repl-hub \
+  -p 18766:18766 \
+  -v host-repl-hub-data:/data \
+  -v /path/to/nodes.json:/data/nodes.json:ro \
+  -e HOST_REPL_PUBLIC_URL=https://your-hub.example.com \
+  -e HOST_REPL_OAUTH_ENABLED=1 \
+  -e HOST_REPL_OAUTH_PASSWORD=replace-with-strong-password \
+  -e HOST_REPL_ENROLL_TOKEN=replace-with-enroll-token \
+  ghcr.io/slopcommunistcooperative/gemini-app-host-repl-bridge:latest
+```
+
+The entrypoint generates a random bearer token at `/data/token` and prints it to `stderr` when `/data/token` does not exist.
+
 ## Serverless Hub (Cloudflare Workers) & Android Go Agent
 
 - **Cloudflare Workers + Durable Objects Hub**: Supports zero-disconnect host auto-enrollment (`ENROLL_TOKEN` + `--enroll` / `HOST_REPL_ENROLL_TOKEN`, DO SQLite persistence with no KV required, optional manual approval, and Dashboard/API management). See [`worker/README.md`](worker/README.md).

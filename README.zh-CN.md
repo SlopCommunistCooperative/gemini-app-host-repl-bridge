@@ -122,6 +122,35 @@ node dist/cli/server.js
    控制面板根据每个节点的 `tags` 绘制对应外观：`laptop`、`desktop`、`phone` 或 `server`。未设置时按平台判断。
 3. 通过 `node dist/cli/agent.js --connect https://your-hub.example.com` 连接反向隧道 Agent（默认支持 WebSocket `/agent/ws` 并自动回退到 SSE `/agent/stream`；可通过 `--transport ws|sse|auto` 覆盖）。
 
+### Docker 部署（Hub + WebUI）
+
+GitHub Container Registry 提供预构建的多架构（`linux/amd64`、`linux/arm64`）镜像，用于快速部署中心 Hub。镜像默认通过 `HOST_REPL_NODES_CONFIG` 读取 `/data/nodes.json`。
+
+你在 `nodes.json` 中设置 `"local_node": false`，即可运行纯 Hub 与 WebUI，不将容器自身暴露为本地执行节点：
+
+```json
+{
+  "local_node": false,
+  "nodes": []
+}
+```
+
+你执行 `docker run` 启动容器：
+
+```bash
+docker run -d --name host-repl-hub \
+  -p 18766:18766 \
+  -v host-repl-hub-data:/data \
+  -v /path/to/nodes.json:/data/nodes.json:ro \
+  -e HOST_REPL_PUBLIC_URL=https://your-hub.example.com \
+  -e HOST_REPL_OAUTH_ENABLED=1 \
+  -e HOST_REPL_OAUTH_PASSWORD=replace-with-strong-password \
+  -e HOST_REPL_ENROLL_TOKEN=replace-with-enroll-token \
+  ghcr.io/slopcommunistcooperative/gemini-app-host-repl-bridge:latest
+```
+
+当 `/data/token` 不存在时，入口脚本自动生成随机 Bearer Token、写入 `/data/token` 并输出到 `stderr`。
+
 ## Serverless Hub（Cloudflare Workers）与 Android Go Agent
 
 - **Cloudflare Workers + Durable Objects Hub**：支持零断联主机自动注册（`ENROLL_TOKEN` + `--enroll` / `HOST_REPL_ENROLL_TOKEN`，基于 DO SQLite 持久化无需 KV，支持可选人工审批与控制面板/API 管理）。参见 [`worker/README.md`](worker/README.md)。

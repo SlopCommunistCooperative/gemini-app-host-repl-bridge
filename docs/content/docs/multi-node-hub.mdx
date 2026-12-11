@@ -72,6 +72,35 @@ node dist/cli/server.js
 - Static entries in `nodes.json` always take precedence over dynamic nodes with the same ID.
 - You send `kill -HUP <pid>` after editing `nodes.json` so the Hub reloads static definitions while preserving dynamic nodes and unaffected agent connections.
 
+### Run with Docker
+
+GitHub Container Registry hosts prebuilt multi-arch (`linux/amd64`, `linux/arm64`) images for Hub deployment. The image reads `/data/nodes.json` through `HOST_REPL_NODES_CONFIG`.
+
+You set `"local_node": false` in `nodes.json` to run a pure Hub and WebUI without local execution inside the container:
+
+```json
+{
+  "local_node": false,
+  "nodes": []
+}
+```
+
+You start the container with `docker run`:
+
+```bash
+docker run -d --name host-repl-hub \
+  -p 18766:18766 \
+  -v host-repl-hub-data:/data \
+  -v /path/to/nodes.json:/data/nodes.json:ro \
+  -e HOST_REPL_PUBLIC_URL=https://hub.example.com \
+  -e HOST_REPL_OAUTH_ENABLED=1 \
+  -e HOST_REPL_OAUTH_PASSWORD="your-strong-password" \
+  -e HOST_REPL_ENROLL_TOKEN="your-shared-enroll-token" \
+  ghcr.io/slopcommunistcooperative/gemini-app-host-repl-bridge:latest
+```
+
+The entrypoint generates a random bearer token at `/data/token` and prints it to `stderr` when `/data/token` does not exist. You mount `/data` to persist `/data/token`, dynamic nodes, OAuth state, and audit logs across container restarts.
+
 ## 3. Connect Remote Agents
 
 ### Option A: One-command auto-enrollment (recommended)
