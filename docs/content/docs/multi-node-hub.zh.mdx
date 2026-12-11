@@ -99,9 +99,11 @@ docker run -d --name host-repl-hub \
   ghcr.io/slopcommunistcooperative/gemini-app-host-repl-bridge:latest
 ```
 
-当 `/data/token` 不存在时，入口脚本自动生成随机 Bearer Token、写入 `/data/token` 并输出到 `stderr`。你挂载 `/data` 目录以在容器重建后保留 `/data/token`、动态节点记录、OAuth 状态与审计日志。
+当 `/data/token` 不存在时，入口脚本自动生成随机 Bearer Token、写入 `/data/token` 并输出到 `stderr`。你挂载 `/data` 目录以在容器重建后保留 `/data/token`、动态节点记录、OAuth 状态与审计日志。镜像同时内置单文件版 `agent.js` 并通过 `GET /agent.js` 提供下载，新节点机器可直接从 Hub 获取 Agent。
 
 ## 3. 连接远端 Agent
+
+你在任意装有 Node.js >= 22 的机器上直接通过 Hub 的 `GET /agent.js` 接口下载单文件版 `agent.js`，无需克隆仓库或安装依赖。
 
 ### 方式 A：单条命令自动注册（推荐）
 
@@ -109,7 +111,7 @@ docker run -d --name host-repl-hub \
 
 ```bash
 HOST_REPL_ENROLL_TOKEN="your-shared-enroll-token" \
-node dist/cli/agent.js --connect https://hub.example.com
+node agent.js --connect https://hub.example.com
 ```
 
 首次启动时，Agent 会自动调用 `POST /agent/register` 获取单机独立的 `nt_...` 令牌，并以 `0600` 权限落盘到 `~/.local/share/host-repl-mcp/agent-credentials.json`，后续重启自动复用无需重复注册。可通过 `--node-id <name>`、`--description "<text>"`、`--tags "linux,gpu"` 自定义元信息。
@@ -121,7 +123,7 @@ node dist/cli/agent.js --connect https://hub.example.com
 ```bash
 HOST_REPL_NODE_ID=mac \
 HOST_REPL_NODE_TOKEN="replace-with-random-token-for-mac" \
-node dist/cli/agent.js --connect https://hub.example.com
+node agent.js --connect https://hub.example.com
 ```
 
 如果你需要指定传输协议，传入 `--transport ws` 或 `--transport sse`。

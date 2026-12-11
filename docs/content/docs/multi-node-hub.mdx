@@ -99,9 +99,11 @@ docker run -d --name host-repl-hub \
   ghcr.io/slopcommunistcooperative/gemini-app-host-repl-bridge:latest
 ```
 
-The entrypoint generates a random bearer token at `/data/token` and prints it to `stderr` when `/data/token` does not exist. You mount `/data` to persist `/data/token`, dynamic nodes, OAuth state, and audit logs across container restarts.
+The entrypoint generates a random bearer token at `/data/token` and prints it to `stderr` when `/data/token` does not exist. You mount `/data` to persist `/data/token`, dynamic nodes, OAuth state, and audit logs across container restarts. The image bundles a standalone `agent.js` and serves it at `GET /agent.js` so new worker machines download the agent directly from the Hub.
 
 ## 3. Connect Remote Agents
+
+You download the prebuilt standalone `agent.js` from your Hub's `GET /agent.js` endpoint on any machine with Node.js >= 22, without cloning the repository or installing dependencies.
 
 ### Option A: One-command auto-enrollment (recommended)
 
@@ -109,7 +111,7 @@ With `HOST_REPL_ENROLL_TOKEN` configured on the Hub, run this once on each new m
 
 ```bash
 HOST_REPL_ENROLL_TOKEN="your-shared-enroll-token" \
-node dist/cli/agent.js --connect https://hub.example.com
+node agent.js --connect https://hub.example.com
 ```
 
 On first start, the agent registers via `POST /agent/register`, receives a unique per-host `nt_...` token, saves it locally with `0600` permissions (`~/.local/share/host-repl-mcp/agent-credentials.json`), and connects automatically. Subsequent restarts reuse the saved credential without re-enrolling. Pass `--node-id <name>`, `--description "<text>"`, or `--tags "linux,gpu"` to customize metadata.
@@ -121,7 +123,7 @@ If you defined the agent statically in `nodes.json`:
 ```bash
 HOST_REPL_NODE_ID=mac \
 HOST_REPL_NODE_TOKEN="replace-with-random-token-for-mac" \
-node dist/cli/agent.js --connect https://hub.example.com
+node agent.js --connect https://hub.example.com
 ```
 
 You pass `--transport ws` or `--transport sse` if you need to force a specific transport.
