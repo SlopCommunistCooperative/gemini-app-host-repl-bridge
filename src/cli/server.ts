@@ -1,5 +1,8 @@
 #!/usr/bin/env node
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -309,6 +312,36 @@ if (stdioMode) {
   if (fleetUi.enabled) {
     app.route("/", fleetUi.createRoutes());
   }
+
+  let cachedAgentBundle: string | null = null;
+  const resolveAgentBundlePath = (): string | null => {
+    const candidates = [
+      path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../agent-bundle.js"),
+      path.resolve(process.cwd(), "dist/agent-bundle.js"),
+    ];
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) return candidate;
+    }
+    return null;
+  };
+
+  app.get("/agent.js", (c) => {
+    if (cachedAgentBundle === null) {
+      const bundlePath = resolveAgentBundlePath();
+      if (!bundlePath) {
+        return c.text(
+          'Agent bundle not found. Run "npm run build:agent" to generate dist/agent-bundle.js.',
+          404,
+        );
+      }
+      cachedAgentBundle = fs.readFileSync(bundlePath, "utf8");
+    }
+    return c.body(cachedAgentBundle, 200, {
+      "Content-Type": "application/javascript; charset=utf-8",
+      "Content-Disposition": 'inline; filename="agent.js"',
+      "Cache-Control": "no-cache",
+    });
+  });
 
   app.get("/health", (c) =>
     c.json({

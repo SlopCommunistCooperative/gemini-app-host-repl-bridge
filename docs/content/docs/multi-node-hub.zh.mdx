@@ -103,13 +103,15 @@ docker run -d --name host-repl-hub \
 
 ## 3. 连接远端 Agent
 
+你从 Hub 的 `GET /agent.js` 下载单文件 `agent.js`（需 Node.js >= 22）。该文件不含原生插件 `@lydell/node-pty`；如需 `pty: true`，你在 `agent.js` 同目录执行 `npm install @lydell/node-pty`。
+
 ### 方式 A：单条命令自动注册（推荐）
 
 在 Hub 已配置 `HOST_REPL_ENROLL_TOKEN` 的前提下，在新机器（macOS、Windows 或 Linux）上直接运行：
 
 ```bash
 HOST_REPL_ENROLL_TOKEN="your-shared-enroll-token" \
-node dist/cli/agent.js --connect https://hub.example.com
+node agent.js --connect https://hub.example.com
 ```
 
 首次启动时，Agent 会自动调用 `POST /agent/register` 获取单机独立的 `nt_...` 令牌，并以 `0600` 权限落盘到 `~/.local/share/host-repl-mcp/agent-credentials.json`，后续重启自动复用无需重复注册。可通过 `--node-id <name>`、`--description "<text>"`、`--tags "linux,gpu"` 自定义元信息。
@@ -121,7 +123,7 @@ node dist/cli/agent.js --connect https://hub.example.com
 ```bash
 HOST_REPL_NODE_ID=mac \
 HOST_REPL_NODE_TOKEN="replace-with-random-token-for-mac" \
-node dist/cli/agent.js --connect https://hub.example.com
+node agent.js --connect https://hub.example.com
 ```
 
 如果你需要指定传输协议，传入 `--transport ws` 或 `--transport sse`。

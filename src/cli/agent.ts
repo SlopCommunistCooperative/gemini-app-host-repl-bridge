@@ -1115,7 +1115,19 @@ async function main(): Promise<void> {
   });
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+function isDirectExecution(): boolean {
+  if (!process.argv[1]) return false;
+  const selfPath = fileURLToPath(import.meta.url);
+  const entryPath = path.resolve(process.argv[1]);
+  if (selfPath === entryPath) return true;
+  try {
+    return fs.realpathSync(selfPath) === fs.realpathSync(entryPath);
+  } catch {
+    return false;
+  }
+}
+
+if (isDirectExecution()) {
   main().catch((err) => {
     console.error(`[host-repl-agent] fatal: ${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);

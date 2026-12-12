@@ -103,13 +103,15 @@ The entrypoint generates a random bearer token at `/data/token` and prints it to
 
 ## 3. Connect Remote Agents
 
+You download standalone `agent.js` from the Hub's `GET /agent.js` endpoint (Node.js >= 22). The bundle omits the native `@lydell/node-pty` addon; you run `npm install @lydell/node-pty` in the `agent.js` directory only if you need `pty: true`.
+
 ### Option A: One-command auto-enrollment (recommended)
 
 With `HOST_REPL_ENROLL_TOKEN` configured on the Hub, run this once on each new macOS, Windows, or Linux machine:
 
 ```bash
 HOST_REPL_ENROLL_TOKEN="your-shared-enroll-token" \
-node dist/cli/agent.js --connect https://hub.example.com
+node agent.js --connect https://hub.example.com
 ```
 
 On first start, the agent registers via `POST /agent/register`, receives a unique per-host `nt_...` token, saves it locally with `0600` permissions (`~/.local/share/host-repl-mcp/agent-credentials.json`), and connects automatically. Subsequent restarts reuse the saved credential without re-enrolling. Pass `--node-id <name>`, `--description "<text>"`, or `--tags "linux,gpu"` to customize metadata.
@@ -121,7 +123,7 @@ If you defined the agent statically in `nodes.json`:
 ```bash
 HOST_REPL_NODE_ID=mac \
 HOST_REPL_NODE_TOKEN="replace-with-random-token-for-mac" \
-node dist/cli/agent.js --connect https://hub.example.com
+node agent.js --connect https://hub.example.com
 ```
 
 You pass `--transport ws` or `--transport sse` if you need to force a specific transport.

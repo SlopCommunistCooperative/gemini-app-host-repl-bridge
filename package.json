@@ -15,7 +15,7 @@
   "scripts": {
     "dev": "tsx src/cli/server.ts",
     "dev:stdio": "tsx src/cli/server.ts --stdio",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node scripts/build-agent.mjs",
     "start": "node dist/cli/server.js",
     "stdio": "node dist/cli/server.js --stdio",
     "bridge": "node dist/cli/bridge.js",
@@ -24,7 +24,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
-    "agent": "tsx src/cli/agent.ts"
+    "agent": "tsx src/cli/agent.ts",
+    "build:agent": "node scripts/build-agent.mjs"
   },
   "keywords": [
     "gemini",
@@ -45,6 +46,7 @@
   "devDependencies": {
     "@biomejs/biome": "^2.0.0",
     "@types/node": "^22.0.0",
+    "esbuild": "^0.28.2",
     "tsx": "^4.19.0",
     "typescript": "^5.8.0",
     "vitest": "^3.1.0"

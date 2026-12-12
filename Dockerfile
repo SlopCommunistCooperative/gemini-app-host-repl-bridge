@@ -9,6 +9,7 @@ RUN npm ci
 
 COPY tsconfig.json ./
 COPY src ./src
+COPY scripts/build-agent.mjs ./scripts/build-agent.mjs
 RUN npm run build
 
 FROM node:22-slim AS runtime
