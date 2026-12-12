@@ -156,6 +156,10 @@ if (stdioMode) {
       shell: shellRuntime.getStats(),
       jsRepl: jsRepl.getStats(),
     }),
+    getLocalLiveState: () => ({
+      bg_jobs: shellRuntime.getLiveBgJobs(),
+      js_sessions: jsRepl.getLiveSessions(),
+    }),
   });
   fleetUiRef = fleetUi;
   const MAX_MCP_SESSIONS = 256;

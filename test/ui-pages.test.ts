@@ -766,6 +766,107 @@ describe("dashboard machine management UI", () => {
     await app.flush();
     expect(app.loc.href).toBe("/login");
   });
+  it("pins active PTY, background jobs, and JS REPL sessions and filters by machine", async () => {
+    const now = Date.now();
+    const fleet = {
+      ok: true,
+      now,
+      hub: {
+        enabled: true,
+        default_node: "alpha",
+        total_nodes: 2,
+        online_nodes: 2,
+        pending_nodes: 0,
+        hostname: "hub",
+        platform: "linux",
+        arch: "x64",
+        node_version: "v22.0.0",
+        uptime_ms: 60_000,
+        features: { dynamic_nodes: false, enroll_enabled: false, enroll_auto_approve: false },
+      },
+      nodes: [
+        {
+          id: "alpha",
+          type: "agent",
+          source: "static",
+          status: "active",
+          online: true,
+          is_default: true,
+        },
+        {
+          id: "beta",
+          type: "agent",
+          source: "static",
+          status: "active",
+          online: true,
+          is_default: false,
+        },
+      ],
+      live: {
+        bg_jobs: [
+          {
+            node: "alpha",
+            job_id: "bg_pty_1",
+            command: "htop",
+            cwd: "/home/dev",
+            pid: 4242,
+            pty: true,
+            started_at: now - 120_000,
+            tail: "CPU 12%",
+          },
+        ],
+        js_sessions: [
+          {
+            node: "beta",
+            session_id: "analysis",
+            cwd: "/srv/app",
+            eval_count: 3,
+            created_at: now - 300_000,
+            updated_at: now - 15_000,
+            last_code: "1 + 2",
+            last_output: "3",
+            last_ok: true,
+          },
+        ],
+      },
+      audit: [],
+    };
+
+    const app = mountDashboard(fleet, async () => ({ status: 200, body: fleet }));
+    const pinned = app.el("pinned");
+    const grid = app.el("pinned-grid");
+    expect(pinned.hidden).toBe(false);
+    expect(app.el("pinned-count").textContent).toBe("2");
+    const textOf = (
+      node:
+        | { textContent: string; findAll: (fn: () => boolean) => Array<{ textContent: string }> }
+        | undefined,
+    ) =>
+      node
+        ? [node.textContent, ...node.findAll(() => true).map((c) => c.textContent)].join(" ")
+        : "";
+    const cards = grid.findAll((x) => x.classList.contains("pin-card"));
+    expect(cards).toHaveLength(2);
+    expect(textOf(cards[0])).toContain("PTY");
+    expect(textOf(cards[0])).toContain("bg_pty_1");
+    expect(textOf(cards[0])).toContain("CPU 12%");
+    expect(textOf(cards[1])).toContain("JS REPL");
+    expect(textOf(cards[1])).toContain("analysis");
+    expect(textOf(cards[1])).toContain("3 evals");
+
+    // Selecting alpha filters pinned cards to alpha only.
+    const alphaBtn = app
+      .el("desk")
+      .findAll((x) => x.classList.contains("dev"))
+      .find((x) => textOf(x).includes("alpha"));
+    alphaBtn?.click();
+    await app.flush();
+    expect(app.el("pinned-count").textContent).toBe("1");
+    expect(grid.classList.contains("one")).toBe(true);
+    expect(grid.findAll((x) => x.classList.contains("pin-card"))).toHaveLength(1);
+    expect(textOf(grid)).toContain("bg_pty_1");
+    expect(textOf(grid)).not.toContain("analysis");
+  });
 });
 
 describe("consent page", () => {

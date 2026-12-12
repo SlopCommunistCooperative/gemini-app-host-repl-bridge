@@ -3,6 +3,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { compactTail, redactInline } from "../infra/audit-summary.js";
+import type { LiveBgJob } from "./live-state.js";
 
 const IS_WIN = process.platform === "win32";
 
@@ -299,6 +301,7 @@ export class ShellRuntime {
   private readonly loadPty: PtyLoader;
   private readonly sessions = new Map<string, ShellSession>();
   private readonly bgJobs = new Map<string, BackgroundJob>();
+  private readonly liveChangeListeners = new Set<() => void>();
 
   constructor({
     isShellEnvLoaded = () => false,
@@ -561,6 +564,7 @@ export class ShellRuntime {
     };
 
     const emitData = (stream: "stdout" | "stderr", chunk: Buffer) => {
+      this.notifyLiveChange();
       for (const cb of [...job.dataListeners]) {
         try {
           cb(stream, chunk);
@@ -573,6 +577,7 @@ export class ShellRuntime {
     const notifyExit = () => {
       if (job.closed) return;
       job.closed = true;
+      this.notifyLiveChange();
       const listeners = job.exitListeners.splice(0);
       for (const cb of listeners) {
         try {
@@ -643,6 +648,7 @@ export class ShellRuntime {
     }
 
     this.bgJobs.set(jobId, job);
+    this.notifyLiveChange();
 
     if (this.bgJobs.size > 50) {
       for (const [id, existing] of this.bgJobs) {
@@ -848,6 +854,43 @@ export class ShellRuntime {
       signal_sent: sig,
       was_running: job.running,
     };
+  }
+
+  onLiveChange(cb: () => void): () => void {
+    this.liveChangeListeners.add(cb);
+    return () => {
+      this.liveChangeListeners.delete(cb);
+    };
+  }
+
+  private notifyLiveChange(): void {
+    for (const cb of [...this.liveChangeListeners]) {
+      try {
+        cb();
+      } catch {
+        // Ignore listener errors
+      }
+    }
+  }
+
+  getLiveBgJobs(): LiveBgJob[] {
+    const jobs: LiveBgJob[] = [];
+    for (const j of this.bgJobs.values()) {
+      if (!j.running) continue;
+      const tail = compactTail(j.stdout.toString("utf8")) ?? compactTail(j.stderr.toString("utf8"));
+      const cmd = redactInline(j.command).trim();
+      jobs.push({
+        job_id: j.id,
+        command: cmd.length > 300 ? `${cmd.slice(0, 299)}…` : cmd,
+        cwd: j.cwd,
+        pid: j.pid ?? null,
+        pty: j.pty,
+        started_at: j.startedAt,
+        ...(tail ? { tail } : {}),
+      });
+    }
+    jobs.sort((a, b) => b.started_at - a.started_at);
+    return jobs;
   }
 
   getStats() {
