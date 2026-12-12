@@ -550,14 +550,17 @@ export async function runAgentClient(opts: AgentClientOptions): Promise<void> {
 
   const pushLiveStateNow = async () => {
     if (!opts.getLiveState || !stateConnected || stateUnsupported || stopped) return;
-    let payloadJson: string;
+    let state: NodeLiveState;
+    let stateKey: string;
     try {
-      payloadJson = JSON.stringify(opts.getLiveState());
+      state = opts.getLiveState();
+      stateKey = JSON.stringify(state);
     } catch {
       return;
     }
-    if (payloadJson === lastSentStateJson) return;
-    lastSentStateJson = payloadJson;
+    if (stateKey === lastSentStateJson) return;
+    lastSentStateJson = stateKey;
+    const payloadJson = JSON.stringify({ ...state, sent_at: Date.now() });
     const headers: Record<string, string> = {
       Authorization: `Bearer ${opts.nodeToken}`,
       "Content-Type": "application/json",

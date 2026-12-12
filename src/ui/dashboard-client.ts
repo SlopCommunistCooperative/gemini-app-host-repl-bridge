@@ -1033,7 +1033,7 @@ export const DASHBOARD_CLIENT = String.raw`
       meta.appendChild(cwdEl);
     }
     if (j.pid) meta.appendChild(el("span", "", t("pinned_pid", { pid: j.pid })));
-    var elapsed = Math.max(0, ((data && data.now) || Date.now()) - (j.started_at || 0));
+    var elapsed = Math.max(0, Date.now() - skew - (j.started_at || 0));
     meta.appendChild(el("span", "", t("pinned_running", { time: lasted(elapsed) })));
     card.appendChild(meta);
     if (j.tail) card.appendChild(el("pre", "pin-out", j.tail));
@@ -1089,6 +1089,7 @@ export const DASHBOARD_CLIENT = String.raw`
       var sig = JSON.stringify([j.command, j.cwd, j.pid, j.pty, j.tail || "", nowMinute]);
       var entry = pinCards.get(key);
       if (!entry || entry.sig !== sig) {
+        if (entry) entry.el.remove();
         entry = { sig: sig, el: makeBgCard(j) };
         pinCards.set(key, entry);
       }
@@ -1100,6 +1101,7 @@ export const DASHBOARD_CLIENT = String.raw`
       var sig = JSON.stringify([s.cwd, s.eval_count, s.updated_at, s.last_code || "", s.last_output || "", s.last_ok, nowMinute]);
       var entry = pinCards.get(key);
       if (!entry || entry.sig !== sig) {
+        if (entry) entry.el.remove();
         entry = { sig: sig, el: makeJsCard(s) };
         pinCards.set(key, entry);
       }
@@ -1110,6 +1112,7 @@ export const DASHBOARD_CLIENT = String.raw`
       if (!used.has(k)) { pinCards.get(k).el.remove(); pinCards.delete(k); }
     });
     want.forEach(function (node, i) { if (grid.children[i] !== node) grid.insertBefore(node, grid.children[i] || null); });
+    while (grid.children.length > want.length) grid.children[grid.children.length - 1].remove();
   }
 
   function render() {
