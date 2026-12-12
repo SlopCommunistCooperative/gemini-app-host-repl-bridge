@@ -866,6 +866,19 @@ describe("dashboard machine management UI", () => {
     expect(grid.findAll((x) => x.classList.contains("pin-card"))).toHaveLength(1);
     expect(textOf(grid)).toContain("bg_pty_1");
     expect(textOf(grid)).not.toContain("analysis");
+
+    // Repeated polls with updated tail/timestamps replace cards in place without duplicating.
+    alphaBtn?.click();
+    await app.flush();
+    fleet.now = now + 20_000;
+    fleet.live.bg_jobs[0].tail = "CPU 25%";
+    await app.poll();
+    fleet.now = now + 40_000;
+    fleet.live.bg_jobs[0].tail = "CPU 38%";
+    await app.poll();
+    expect(grid.findAll((x) => x.classList.contains("pin-card"))).toHaveLength(2);
+    expect(textOf(grid)).toContain("CPU 38%");
+    expect(textOf(grid)).not.toContain("CPU 12%");
   });
 });
 

@@ -24,6 +24,7 @@ export interface LiveJsSession {
 export interface NodeLiveState {
   bg_jobs: LiveBgJob[];
   js_sessions: LiveJsSession[];
+  sent_at?: number;
 }
 
 const MAX_LIVE_ITEMS = 50;
@@ -39,11 +40,13 @@ function finiteNum(val: unknown): number | null {
   return typeof val === "number" && Number.isFinite(val) ? val : null;
 }
 
-export function normalizeNodeLiveState(raw: unknown): NodeLiveState {
+export function normalizeNodeLiveState(raw: unknown, receivedAt?: number): NodeLiveState {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return { bg_jobs: [], js_sessions: [] };
   }
   const rec = raw as Record<string, unknown>;
+  const sentAt = finiteNum(rec.sent_at);
+  const skew = sentAt !== null && typeof receivedAt === "number" ? receivedAt - sentAt : 0;
   const bg_jobs: LiveBgJob[] = [];
   if (Array.isArray(rec.bg_jobs)) {
     for (const item of rec.bg_jobs.slice(0, MAX_LIVE_ITEMS)) {
@@ -55,7 +58,8 @@ export function normalizeNodeLiveState(raw: unknown): NodeLiveState {
       const cwd = trimStr(j.cwd, 512) ?? "";
       const pid = finiteNum(j.pid);
       const pty = Boolean(j.pty);
-      const started_at = finiteNum(j.started_at) ?? Date.now();
+      const rawStarted = finiteNum(j.started_at);
+      const started_at = rawStarted !== null ? rawStarted + skew : (receivedAt ?? Date.now());
       const tail = trimStr(j.tail, 400);
       bg_jobs.push({
         job_id,
@@ -78,8 +82,10 @@ export function normalizeNodeLiveState(raw: unknown): NodeLiveState {
       if (!session_id) continue;
       const cwd = trimStr(s.cwd, 512) ?? "";
       const eval_count = Math.max(0, Math.floor(finiteNum(s.eval_count) ?? 0));
-      const updated_at = finiteNum(s.updated_at) ?? Date.now();
-      const created_at = finiteNum(s.created_at) ?? updated_at;
+      const rawUpdated = finiteNum(s.updated_at);
+      const updated_at = rawUpdated !== null ? rawUpdated + skew : (receivedAt ?? Date.now());
+      const rawCreated = finiteNum(s.created_at);
+      const created_at = rawCreated !== null ? rawCreated + skew : updated_at;
       const last_code = trimStr(s.last_code, 240);
       const last_output = trimStr(s.last_output, 400);
       const last_ok = typeof s.last_ok === "boolean" ? s.last_ok : undefined;

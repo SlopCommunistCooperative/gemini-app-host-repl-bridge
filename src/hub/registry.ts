@@ -924,7 +924,7 @@ export class NodeRegistry {
         return c.json({ ok: false, error: "Invalid JSON body" }, 400, NO_STORE);
       }
 
-      this.liveStates.set(cfg.id, normalizeNodeLiveState(parsed));
+      this.liveStates.set(cfg.id, normalizeNodeLiveState(parsed, Date.now()));
       return c.json({ ok: true }, 200, NO_STORE);
     });
 

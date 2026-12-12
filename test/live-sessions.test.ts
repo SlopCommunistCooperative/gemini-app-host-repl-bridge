@@ -140,4 +140,22 @@ describe("live sessions snapshot & dashboard payload", () => {
     });
     expect(registry.getLiveStates()).toEqual({});
   });
+
+  it("adjusts agent timestamps for clock skew when sent_at and receivedAt are provided", () => {
+    const state = normalizeNodeLiveState(
+      {
+        sent_at: 200_000,
+        bg_jobs: [
+          { job_id: "bg_1", command: "top", cwd: "/", pid: 1, pty: true, started_at: 160_000 },
+        ],
+        js_sessions: [
+          { session_id: "s1", cwd: "/", eval_count: 1, created_at: 150_000, updated_at: 190_000 },
+        ],
+      },
+      100_000,
+    );
+    expect(state.bg_jobs[0]?.started_at).toBe(60_000);
+    expect(state.js_sessions[0]?.created_at).toBe(50_000);
+    expect(state.js_sessions[0]?.updated_at).toBe(90_000);
+  });
 });
