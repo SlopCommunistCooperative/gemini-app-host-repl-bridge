@@ -73,6 +73,13 @@ export function renderDashboardPage({
     <p class="note" id="list-empty" hidden>${t("list_empty")}</p>
   </div>
 </section>
+<section class="wrap pinned" id="pinned" aria-labelledby="pinned-title" hidden>
+  <div class="log-head">
+    <h2 id="pinned-title">${t("pinned_title")}</h2>
+    <span class="pin-count" id="pinned-count"></span>
+  </div>
+  <div class="pin-grid" id="pinned-grid"></div>
+</section>
 <section class="wrap log" aria-labelledby="log-title">
   <div class="log-head" id="log-head">
     <h2 id="log-title">${t("activity")}</h2>

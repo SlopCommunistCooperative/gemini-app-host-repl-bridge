@@ -4,7 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import util from "node:util";
 import vm from "node:vm";
+import { compactTail, redactInline } from "../infra/audit-summary.js";
 import { expandHomePath, inferImageMimeType, MAX_IMAGE_BYTES } from "./image.js";
+import type { LiveJsSession } from "./live-state.js";
 
 const DEFAULT_CWD = process.env.HOST_REPL_DEFAULT_CWD || os.homedir();
 const DEFAULT_TIMEOUT_MS = Number(process.env.HOST_REPL_JS_TIMEOUT_MS || 30_000);
@@ -33,6 +35,9 @@ export interface JsReplSession {
   evalCount: number;
   activeLogs: string[] | null;
   activeImages: EmittedImage[] | null;
+  lastCode?: string;
+  lastOutput?: string;
+  lastOk?: boolean;
   context: vm.Context;
 }
 
@@ -148,6 +153,7 @@ export interface JsReplRuntimeOptions {
 
 export class JsReplRuntime {
   private readonly sessions = new Map<string, JsReplSession>();
+  private readonly liveChangeListeners = new Set<() => void>();
   private readonly extraGlobals: Record<string, unknown>;
   // Serialize evals so process.chdir(session.cwd) is race-free across concurrent calls.
   private evalQueue: Promise<unknown> = Promise.resolve();
@@ -367,9 +373,11 @@ export class JsReplRuntime {
     if (session_id === "*") {
       const count = this.sessions.size;
       this.sessions.clear();
+      if (count > 0) this.notifyLiveChange();
       return { reset: "all", cleared_sessions: count };
     }
     const existed = this.sessions.delete(session_id);
+    if (existed) this.notifyLiveChange();
     return { session_id, existed };
   }
 
@@ -498,6 +506,18 @@ export class JsReplRuntime {
         ? truncateText(formattedValue, maxOutputBytes)
         : { text: null, truncated: false };
 
+    const cleanedCode = redactInline(code).trim();
+    session.lastCode = cleanedCode.length > 240 ? `${cleanedCode.slice(0, 239)}…` : cleanedCode;
+    session.lastOk = errorText === null;
+    session.lastOutput =
+      errorText !== null
+        ? compactTail(errorText)
+        : valueOut.text && valueOut.text !== "undefined"
+          ? compactTail(valueOut.text)
+          : compactTail(consoleOut.text);
+    session.updatedAt = Date.now();
+    this.notifyLiveChange();
+
     return {
       ok: errorText === null,
       session_id: session.id,
@@ -514,6 +534,38 @@ export class JsReplRuntime {
         ? { emitted_images: emittedImages.length, images: emittedImages }
         : {}),
     };
+  }
+
+  onLiveChange(cb: () => void): () => void {
+    this.liveChangeListeners.add(cb);
+    return () => {
+      this.liveChangeListeners.delete(cb);
+    };
+  }
+
+  private notifyLiveChange(): void {
+    for (const cb of [...this.liveChangeListeners]) {
+      try {
+        cb();
+      } catch {
+        // Ignore listener errors
+      }
+    }
+  }
+
+  getLiveSessions(): LiveJsSession[] {
+    return Array.from(this.sessions.values())
+      .map((s) => ({
+        session_id: s.id,
+        cwd: s.cwd,
+        eval_count: s.evalCount,
+        created_at: s.createdAt,
+        updated_at: s.updatedAt,
+        ...(s.lastCode ? { last_code: s.lastCode } : {}),
+        ...(s.lastOutput ? { last_output: s.lastOutput } : {}),
+        ...(s.lastOk !== undefined ? { last_ok: s.lastOk } : {}),
+      }))
+      .sort((a, b) => b.updated_at - a.updated_at);
   }
 
   getStats() {

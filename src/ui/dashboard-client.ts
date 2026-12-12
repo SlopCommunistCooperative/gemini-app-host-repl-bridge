@@ -1010,9 +1010,112 @@ export const DASHBOARD_CLIENT = String.raw`
     }
   }
 
+  /* ---------- pinned active sessions (PTY / BG / JS REPL) ---------- */
+
+  var pinCards = new Map();
+
+  function makeBgCard(j) {
+    var card = el("article", "pin-card");
+    var badge = el("span", "pin-badge " + (j.pty ? "pty" : "bg"), t(j.pty ? "pinned_pty" : "pinned_bg"));
+    var idEl = el("span", "pin-id", j.job_id);
+    idEl.title = j.job_id;
+    var where = el("span", "pin-where", j.node || "");
+    add(card, add(el("div", "pin-head"), badge, idEl, where));
+    if (j.command) {
+      var cmd = el("code", "pin-cmd", j.command);
+      cmd.title = j.command;
+      card.appendChild(cmd);
+    }
+    var meta = el("div", "pin-meta");
+    if (j.cwd) {
+      var cwdEl = el("span", "pin-cwd", j.cwd);
+      cwdEl.title = j.cwd;
+      meta.appendChild(cwdEl);
+    }
+    if (j.pid) meta.appendChild(el("span", "", t("pinned_pid", { pid: j.pid })));
+    var elapsed = Math.max(0, ((data && data.now) || Date.now()) - (j.started_at || 0));
+    meta.appendChild(el("span", "", t("pinned_running", { time: lasted(elapsed) })));
+    card.appendChild(meta);
+    if (j.tail) card.appendChild(el("pre", "pin-out", j.tail));
+    return card;
+  }
+
+  function makeJsCard(s) {
+    var card = el("article", "pin-card" + (s.last_ok === false ? " bad" : ""));
+    var badge = el("span", "pin-badge js", t("pinned_js"));
+    var idEl = el("span", "pin-id", s.session_id);
+    idEl.title = s.session_id;
+    var where = el("span", "pin-where", s.node || "");
+    add(card, add(el("div", "pin-head"), badge, idEl, where));
+    if (s.last_code) {
+      var cmd = el("code", "pin-cmd", s.last_code.replace(/\s+/g, " "));
+      cmd.title = s.last_code;
+      card.appendChild(cmd);
+    }
+    var meta = el("div", "pin-meta");
+    if (s.cwd) {
+      var cwdEl = el("span", "pin-cwd", s.cwd);
+      cwdEl.title = s.cwd;
+      meta.appendChild(cwdEl);
+    }
+    meta.appendChild(el("span", "", count("pinned_evals", s.eval_count || 0, { n: s.eval_count || 0 })));
+    if (s.updated_at) meta.appendChild(el("span", "", ago(s.updated_at)));
+    card.appendChild(meta);
+    if (s.last_output) card.appendChild(el("pre", "pin-out", s.last_output));
+    return card;
+  }
+
+  function renderPinned() {
+    var sec = $("pinned"), grid = $("pinned-grid");
+    if (!sec || !grid) return;
+    var live = (data && data.live) || {};
+    var one = Boolean(filter.machine);
+    var bgs = (live.bg_jobs || []).filter(function (j) { return !one || j.node === filter.machine; });
+    var jss = (live.js_sessions || []).filter(function (s) { return !one || s.node === filter.machine; });
+    var total = bgs.length + jss.length;
+    sec.hidden = total === 0;
+    if (!total) {
+      if (pinCards.size) { pinCards.clear(); grid.textContent = ""; }
+      return;
+    }
+    setText($("pinned-title"), one ? t("pinned_title_on", { name: filter.machine }) : t("pinned_title"));
+    setText($("pinned-count"), String(total));
+    grid.classList.toggle("one", one);
+
+    var want = [], used = new Set();
+    var nowMinute = Math.floor((((data && data.now) || Date.now()) / 15000));
+    bgs.forEach(function (j) {
+      var key = "bg:" + (j.node || "") + ":" + j.job_id;
+      var sig = JSON.stringify([j.command, j.cwd, j.pid, j.pty, j.tail || "", nowMinute]);
+      var entry = pinCards.get(key);
+      if (!entry || entry.sig !== sig) {
+        entry = { sig: sig, el: makeBgCard(j) };
+        pinCards.set(key, entry);
+      }
+      used.add(key);
+      want.push(entry.el);
+    });
+    jss.forEach(function (s) {
+      var key = "js:" + (s.node || "") + ":" + s.session_id;
+      var sig = JSON.stringify([s.cwd, s.eval_count, s.updated_at, s.last_code || "", s.last_output || "", s.last_ok, nowMinute]);
+      var entry = pinCards.get(key);
+      if (!entry || entry.sig !== sig) {
+        entry = { sig: sig, el: makeJsCard(s) };
+        pinCards.set(key, entry);
+      }
+      used.add(key);
+      want.push(entry.el);
+    });
+    Array.from(pinCards.keys()).forEach(function (k) {
+      if (!used.has(k)) { pinCards.get(k).el.remove(); pinCards.delete(k); }
+    });
+    want.forEach(function (node, i) { if (grid.children[i] !== node) grid.insertBefore(node, grid.children[i] || null); });
+  }
+
   function render() {
     renderTop();
     renderDesk();
+    renderPinned();
     renderLog();
   }
 

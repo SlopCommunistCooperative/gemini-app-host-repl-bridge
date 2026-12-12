@@ -16,6 +16,7 @@ import { loadConfig } from "../infra/config.js";
 import { createLocalToolExecutor } from "../mcp/server.js";
 import { UpstreamMcpManager } from "../mcp/upstream/manager.js";
 import { JsReplRuntime } from "../runtime/js-repl.js";
+import type { NodeLiveState } from "../runtime/live-state.js";
 import { ShellRuntime } from "../runtime/shell.js";
 import { hydrateProcessEnvFromUserShell, type ShellEnvStatus } from "../runtime/shell-env.js";
 
@@ -475,6 +476,10 @@ export interface AgentClientOptions {
   pendingRetryMs?: number;
   /** Retry delay after a revoked/rotated close (4003) (default 15_000 ms, capped at 30_000 ms). */
   revokedRetryMs?: number;
+  /** Optional snapshot provider for active PTY/background jobs and JS REPL sessions. */
+  getLiveState?: () => NodeLiveState;
+  /** Subscribe to runtime live state changes; returns an unsubscribe function. */
+  subscribeLiveState?: (cb: () => void) => () => void;
 }
 
 interface NodeWebSocket extends WebSocket {
@@ -538,6 +543,63 @@ export async function runAgentClient(opts: AgentClientOptions): Promise<void> {
   let awaitingApproval = opts.initialStatus === "pending";
   let revoked = false;
   let activeNotified = false;
+  let stateConnected = false;
+  let stateUnsupported = false;
+  let lastSentStateJson = "";
+  let stateTimer: NodeJS.Timeout | null = null;
+
+  const pushLiveStateNow = async () => {
+    if (!opts.getLiveState || !stateConnected || stateUnsupported || stopped) return;
+    let payloadJson: string;
+    try {
+      payloadJson = JSON.stringify(opts.getLiveState());
+    } catch {
+      return;
+    }
+    if (payloadJson === lastSentStateJson) return;
+    lastSentStateJson = payloadJson;
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${opts.nodeToken}`,
+      "Content-Type": "application/json",
+    };
+    if (opts.nodeId) headers["X-Node-Id"] = opts.nodeId;
+    try {
+      const res = await fetch(`${httpBaseUrl}/agent/state`, {
+        method: "POST",
+        headers,
+        body: payloadJson,
+      });
+      if (res.status === 404) {
+        stateUnsupported = true;
+      } else if (!res.ok) {
+        lastSentStateJson = "";
+      }
+    } catch {
+      lastSentStateJson = "";
+    }
+  };
+
+  const scheduleStatePush = (immediate = false) => {
+    if (!opts.getLiveState || !stateConnected || stateUnsupported || stopped) return;
+    if (immediate) {
+      if (stateTimer) {
+        clearTimeout(stateTimer);
+        stateTimer = null;
+      }
+      void pushLiveStateNow();
+      return;
+    }
+    if (stateTimer) return;
+    stateTimer = setTimeout(() => {
+      stateTimer = null;
+      void pushLiveStateNow();
+    }, 800);
+    stateTimer.unref?.();
+  };
+
+  const unsubscribeLiveState = opts.subscribeLiveState?.(() => {
+    scheduleStatePush(false);
+  });
   let backoffMs = awaitingApproval ? pendingRetryMs : 1000;
   let preferSseFallback = false;
   const nodeLabel = opts.nodeId ? `'${opts.nodeId}'` : "(unnamed)";
@@ -545,6 +607,12 @@ export async function runAgentClient(opts: AgentClientOptions): Promise<void> {
 
   opts.signal?.addEventListener("abort", () => {
     stopped = true;
+    stateConnected = false;
+    if (stateTimer) {
+      clearTimeout(stateTimer);
+      stateTimer = null;
+    }
+    unsubscribeLiveState?.();
     activeAbort?.abort();
     wakeSleep?.();
     if (activeWs) {
@@ -581,6 +649,9 @@ export async function runAgentClient(opts: AgentClientOptions): Promise<void> {
       backoffMs = 1000;
       console.log(`[host-repl-agent] node '${nodeId}' approved by hub; now active`);
     }
+    stateConnected = true;
+    lastSentStateJson = "";
+    scheduleStatePush(true);
     if (!activeNotified) {
       activeNotified = true;
       try {
@@ -705,6 +776,7 @@ export async function runAgentClient(opts: AgentClientOptions): Promise<void> {
 
       const finish = (result: WsOutcome) => {
         if (settled) return;
+        stateConnected = false;
         settled = true;
         clearTimers();
         if (activeWs === ws) activeWs = null;
@@ -855,6 +927,7 @@ export async function runAgentClient(opts: AgentClientOptions): Promise<void> {
         }
       }
     } finally {
+      stateConnected = false;
       if (idleTimer) clearTimeout(idleTimer);
     }
   };
@@ -1101,6 +1174,18 @@ async function main(): Promise<void> {
     defaultShell: shellRuntime.getStats().default_shell,
     signal: controller.signal,
     initialStatus: resolved.status,
+    getLiveState: () => ({
+      bg_jobs: shellRuntime.getLiveBgJobs(),
+      js_sessions: jsRepl.getLiveSessions(),
+    }),
+    subscribeLiveState: (cb) => {
+      const u1 = shellRuntime.onLiveChange(cb);
+      const u2 = jsRepl.onLiveChange(cb);
+      return () => {
+        u1();
+        u2();
+      };
+    },
     onStatusActive: (activeNodeId) => {
       if (resolved.status === "pending" && credentialsPath) {
         const targetId = activeNodeId || resolved.nodeId;

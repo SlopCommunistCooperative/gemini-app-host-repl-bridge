@@ -12,7 +12,7 @@ function stripAnsi(text: string): string {
   return text.replace(ANSI_RE, "");
 }
 
-function redactInline(s: string): string {
+export function redactInline(s: string): string {
   return s
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{6,}/gi, "Bearer [REDACTED]")
     .replace(/Basic\s+[A-Za-z0-9+/=]{6,}/gi, "Basic [REDACTED]")
@@ -25,7 +25,7 @@ function redactInline(s: string): string {
     .replace(/\bsk-[A-Za-z0-9_-]{16,}\b/g, "[REDACTED_KEY]");
 }
 
-function compactTail(raw: string): string | undefined {
+export function compactTail(raw: string): string | undefined {
   const cleaned = stripAnsi(raw).replace(/\r\n?/g, "\n");
   const lines = cleaned
     .split("\n")

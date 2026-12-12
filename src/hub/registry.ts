@@ -4,6 +4,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { AuditLogger } from "../infra/audit.js";
+import { type NodeLiveState, normalizeNodeLiveState } from "../runtime/live-state.js";
 import { buildLocalNodeConfig, type NodeConfig, parseNodesConfigFile } from "./config.js";
 import { DynamicNodeStore } from "./dynamic-store.js";
 import {
@@ -110,6 +111,7 @@ export class NodeRegistry {
 
   private readonly agentConnections = new Map<string, AgentConnection>();
   private readonly lastAgentInfo = new Map<string, AgentMetadata>();
+  private readonly liveStates = new Map<string, NodeLiveState>();
   private readonly pendingAgentCalls = new Map<string, PendingAgentCall>();
   private readonly probeStatus = new Map<string, NodeProbeStatus>();
   private probeTimer: NodeJS.Timeout | null = null;
@@ -216,6 +218,20 @@ export class NodeRegistry {
       staticDefault: this.staticDefaultNodeId,
       activeNodeIds,
     });
+  }
+
+  setNodeLiveState(nodeId: string, state: NodeLiveState): void {
+    this.liveStates.set(nodeId, state);
+  }
+
+  getLiveStates(): Record<string, NodeLiveState> {
+    const out: Record<string, NodeLiveState> = {};
+    for (const [id, state] of this.liveStates.entries()) {
+      if (!this.agentConnections.has(id)) continue;
+      if (state.bg_jobs.length === 0 && state.js_sessions.length === 0) continue;
+      out[id] = state;
+    }
+    return out;
   }
 
   getFeatures(): HubFeatures {
@@ -831,6 +847,7 @@ export class NodeRegistry {
           clearInterval(heartbeat);
           if (this.agentConnections.get(cfg.id) === conn) {
             this.agentConnections.delete(cfg.id);
+            this.liveStates.delete(cfg.id);
             this.auditLogger?.write({ event: "agent_disconnected", node: cfg.id });
             for (const [reqId, pending] of this.pendingAgentCalls.entries()) {
               if (pending.nodeId === cfg.id) {
@@ -873,6 +890,42 @@ export class NodeRegistry {
       this.pendingAgentCalls.delete(reqId);
       pending.resolve(payload);
       return c.json({ ok: true });
+    });
+
+    app.post("/agent/state", async (c) => {
+      const auth = this.authenticateAgent(c.req.header("authorization"), c.req.header("x-node-id"));
+      if (auth.status === "pending") {
+        return c.text("Agent node is pending approval", 403);
+      }
+      if (auth.status !== "ok") {
+        return c.text("Unauthorized agent", 401);
+      }
+      const cfg = auth.cfg;
+
+      const contentLength = Number(c.req.header("content-length"));
+      if (Number.isFinite(contentLength) && contentLength > 64 * 1024) {
+        return c.json({ ok: false, error: "State payload too large" }, 413, NO_STORE);
+      }
+
+      let rawText: string;
+      try {
+        rawText = await c.req.text();
+      } catch {
+        return c.json({ ok: false, error: "Invalid body" }, 400, NO_STORE);
+      }
+      if (Buffer.byteLength(rawText, "utf8") > 64 * 1024) {
+        return c.json({ ok: false, error: "State payload too large" }, 413, NO_STORE);
+      }
+
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        return c.json({ ok: false, error: "Invalid JSON body" }, 400, NO_STORE);
+      }
+
+      this.liveStates.set(cfg.id, normalizeNodeLiveState(parsed));
+      return c.json({ ok: true }, 200, NO_STORE);
     });
 
     return app;

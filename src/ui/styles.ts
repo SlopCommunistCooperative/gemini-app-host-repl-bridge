@@ -367,6 +367,25 @@ const DASHBOARD = `
 }
 .menu-acts { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1.25rem; }
 
+
+.pinned { padding-top: 1.25rem; }
+.pin-count { color: var(--ink-2); font-size: var(--t-md); font-variant-numeric: tabular-nums; }
+.pin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(22rem, 100%), 1fr)); gap: .75rem; }
+.pin-card { display: grid; gap: .5rem; align-content: start; padding: .875rem 1rem; border-radius: .875rem; border: 1px solid var(--line); background: var(--field); min-width: 0; }
+.pin-card.bad { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+.pin-head { display: flex; align-items: center; gap: .5rem; min-width: 0; }
+.pin-badge { display: inline-flex; align-items: center; gap: .375rem; padding: .125rem .5rem; border-radius: 999px; font-size: .75rem; font-weight: 600; letter-spacing: .02em; background: var(--accent-soft); color: var(--accent); flex-shrink: 0; }
+.pin-badge.pty::before, .pin-badge.bg::before { content: ""; width: .45rem; height: .45rem; border-radius: 50%; background: var(--led); }
+.pin-badge.js { background: var(--desk); color: var(--ink); border: 1px solid var(--line); }
+.pin-id { font: 600 var(--t-sm)/1.3 var(--mono); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.pin-where { margin-inline-start: auto; color: var(--ink-2); font-size: var(--t-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; max-width: 9rem; }
+.pin-grid.one .pin-where { display: none; }
+.pin-cmd { margin: 0; font: var(--t-sm)/1.45 var(--mono); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pin-meta { display: flex; flex-wrap: wrap; gap: .25rem .75rem; color: var(--ink-2); font-size: var(--t-sm); font-variant-numeric: tabular-nums; min-width: 0; }
+.pin-cwd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; font-family: var(--mono); font-size: .8125rem; }
+.pin-out { margin: 0; padding: .5rem .625rem; border-radius: .5rem; background: var(--desk); color: var(--ink); font: .8125rem/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 7.5rem; overflow: auto; }
+.pin-card.bad .pin-out { color: var(--warn); }
+
 .log { padding-block: 1.5rem 4rem; }
 .log-head { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; margin-bottom: .75rem; }
 .log-head h2 { overflow-wrap: anywhere; }

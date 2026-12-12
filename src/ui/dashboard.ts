@@ -5,6 +5,7 @@ import type { ExternalIdpUser } from "../auth/external-idp.js";
 import type { InboundOAuthServer } from "../auth/oauth-server.js";
 import type { AdminActionResult, NodeRegistry } from "../hub/registry.js";
 import type { AuditLogger } from "../infra/audit.js";
+import type { LiveBgJob, LiveJsSession, NodeLiveState } from "../runtime/live-state.js";
 import { AuditFeed } from "./audit-feed.js";
 import { prefsOf } from "./request-prefs.js";
 import { renderDashboardPage, renderLoginPage } from "./templates.js";
@@ -138,6 +139,7 @@ export interface FleetDashboardUIOptions {
   staticToken?: string | null;
   startedAt?: number;
   getStats?: () => FleetDashboardStats;
+  getLocalLiveState?: () => NodeLiveState;
   isAuthorized?: (authHeader: string | undefined) => boolean;
 }
 
@@ -158,6 +160,7 @@ export class FleetDashboardUI {
   private readonly staticToken: string | null;
   private readonly startedAt: number;
   private readonly getStats?: () => FleetDashboardStats;
+  private readonly getLocalLiveState?: () => NodeLiveState;
   private readonly isAuthorized?: (authHeader: string | undefined) => boolean;
   private readonly sessions = new Map<string, UiSession>();
 
@@ -175,6 +178,7 @@ export class FleetDashboardUI {
     this.staticToken = opts.staticToken ? String(opts.staticToken).trim() : null;
     this.startedAt = opts.startedAt ?? Date.now();
     this.getStats = opts.getStats;
+    this.getLocalLiveState = opts.getLocalLiveState;
     this.isAuthorized = opts.isAuthorized;
     this.enabled = Boolean(
       this.oauthProvider?.enabled || this.nodeRegistry?.enabled || this.externalIdp?.enabled,
@@ -319,6 +323,30 @@ export class FleetDashboardUI {
       ? this.nodeRegistry.getFeatures()
       : { dynamic_nodes: false, enroll_enabled: false, enroll_auto_approve: false };
 
+    const liveBgJobs: Array<LiveBgJob & { node: string }> = [];
+    const liveJsSessions: Array<LiveJsSession & { node: string }> = [];
+    const appendLive = (nodeId: string, state: NodeLiveState | undefined) => {
+      if (!state) return;
+      for (const j of state.bg_jobs || []) {
+        liveBgJobs.push({ ...j, node: nodeId });
+      }
+      for (const sess of state.js_sessions || []) {
+        liveJsSessions.push({ ...sess, node: nodeId });
+      }
+    };
+    const hasLocalNode = !this.nodeRegistry?.enabled || Boolean(this.nodeRegistry.localNodeId);
+    if (hasLocalNode && this.getLocalLiveState) {
+      appendLive(localNode || "local", this.getLocalLiveState());
+    }
+    if (this.nodeRegistry?.enabled) {
+      const remoteStates = this.nodeRegistry.getLiveStates();
+      for (const [nodeId, state] of Object.entries(remoteStates)) {
+        appendLive(nodeId, state);
+      }
+    }
+    liveBgJobs.sort((a, b) => b.started_at - a.started_at);
+    liveJsSessions.sort((a, b) => b.updated_at - a.updated_at);
+
     return {
       ok: true,
       now: Date.now(),
@@ -341,6 +369,10 @@ export class FleetDashboardUI {
         features,
       },
       nodes,
+      live: {
+        bg_jobs: liveBgJobs,
+        js_sessions: liveJsSessions,
+      },
       audit,
     };
   }
