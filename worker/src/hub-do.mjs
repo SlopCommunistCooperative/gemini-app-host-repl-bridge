@@ -21,6 +21,7 @@ import {
   jsonResponse,
   randomHex,
   randomUrlSafe,
+  readBodyLimited,
   sha256Hex,
   textResponse,
   timingSafeEqualStr,
@@ -41,37 +42,6 @@ function parseJsonList(raw) {
   } catch {
     return [];
   }
-}
-
-/** Reads at most `limit` bytes of the body; `null` when it is larger. */
-async function readBodyLimited(request, limit) {
-  const declared = Number(request.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > limit) return null;
-  if (!request.body) return "";
-  const reader = request.body.getReader();
-  const chunks = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > limit) {
-      try {
-        await reader.cancel();
-      } catch {
-        // ignore
-      }
-      return null;
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(bytes);
 }
 
 export class HubCore {
@@ -691,18 +661,6 @@ export class HubCore {
     };
   }
 
-  getHubSummary() {
-    const listed = this.listNodes();
-    return {
-      enabled: true,
-      default_node: listed.default_node,
-      total_nodes: listed.total_nodes,
-      online_nodes: listed.online_nodes,
-      connected_agents: listed.nodes.filter((n) => n.type === "agent" && n.online).map((n) => n.id),
-      warnings: this.configWarnings,
-    };
-  }
-
   resolveNodeId(requestedNode) {
     const target = requestedNode ? String(requestedNode).trim() : this.defaultNodeId;
     if (!target) {
@@ -1130,17 +1088,6 @@ export class HubCore {
 
     const url = new URL(request.url);
     const { pathname } = url;
-
-    if (pathname === "/health" && request.method === "GET") {
-      return jsonResponse({
-        ok: true,
-        runtime: "cloudflare-workers-do",
-        transport: "streamable-http",
-        uptime_ms: Date.now() - this.startedAt,
-        oauth: this.oauth.getStats(),
-        hub: this.getHubSummary(),
-      });
-    }
 
     if (pathname === "/agent/register" && request.method === "POST") {
       return this._handleAgentRegister(request);

@@ -11,6 +11,7 @@ export const NODE_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const DEFAULT_MAX_DYNAMIC_NODES = 50;
 export const MAX_DYNAMIC_NODES_CEILING = 500;
 export const MAX_ENROLL_BODY_BYTES = 64 * 1024;
+export const MAX_OAUTH_REGISTER_BODY_BYTES = 16 * 1024;
 export const DEFAULT_AGENT_CAPABILITIES = [
   "shell_exec",
   "shell_bg",
@@ -271,7 +272,10 @@ export function resolveDefaultNodeId(opts: {
  */
 export function checkWorkerPreflight(
   request: Request,
-  env: { ENROLL_TOKEN?: unknown } | null | undefined,
+  env:
+    | { ENROLL_TOKEN?: unknown; OAUTH_ENABLED?: unknown; OAUTH_DYNAMIC_REGISTRATION?: unknown }
+    | null
+    | undefined,
 ): Response | null {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: { ...PREFLIGHT_CORS_HEADERS } });
@@ -280,6 +284,26 @@ export function checkWorkerPreflight(
   const url = new URL(request.url);
   const { pathname } = url;
 
+  if (pathname === "/oauth/register" && request.method === "POST") {
+    const headers = {
+      ...PREFLIGHT_CORS_HEADERS,
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    };
+    if (env?.OAUTH_ENABLED === "0" || env?.OAUTH_DYNAMIC_REGISTRATION === "0") {
+      return new Response(JSON.stringify({ error: "registration_disabled" }), {
+        status: 404,
+        headers,
+      });
+    }
+    const contentLength = Number(request.headers.get("content-length"));
+    if (Number.isFinite(contentLength) && contentLength > MAX_OAUTH_REGISTER_BODY_BYTES) {
+      return new Response(JSON.stringify({ error: "invalid_client_metadata" }), {
+        status: 413,
+        headers,
+      });
+    }
+  }
   if (pathname === "/agent/register" && request.method === "POST") {
     const expected = env?.ENROLL_TOKEN ? String(env.ENROLL_TOKEN).trim() : "";
     if (!expected) {

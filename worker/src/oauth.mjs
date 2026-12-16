@@ -1,8 +1,10 @@
+import { MAX_OAUTH_REGISTER_BODY_BYTES } from "../../src/hub/enroll-core.ts";
 import { pickPrefs, renderConsentPage, renderMessagePage } from "../../src/ui/templates.ts";
 import {
   htmlResponse,
   jsonResponse,
   randomUrlSafe,
+  readBodyLimited,
   sha256Base64Url,
   sha256Hex,
   timingSafeEqualStr,
@@ -10,6 +12,11 @@ import {
 
 const AUTH_CODE_TTL_MS = 5 * 60 * 1000;
 const CSRF_TTL_MS = 10 * 60 * 1000;
+const DEFAULT_OAUTH_CLIENT_LIMIT = 100;
+const MAX_OAUTH_CLIENT_LIMIT = 1000;
+const MAX_REDIRECT_URIS = 8;
+const MAX_REDIRECT_URI_LENGTH = 2048;
+const NO_STORE = { "Cache-Control": "no-store" };
 
 function prefsOf(request) {
   return pickPrefs(request.headers.get("accept-language"), request.headers.get("cookie"));
@@ -24,6 +31,12 @@ export class WorkerOAuthProvider {
     this.getBrowserSession = getBrowserSession;
     this.allowPassword = Boolean(env.OAUTH_PASSWORD || !this.externalIdp?.enabled);
     this.enabled = env.OAUTH_ENABLED !== "0";
+    this.dynamicRegistrationEnabled = this.enabled && env.OAUTH_DYNAMIC_REGISTRATION !== "0";
+    const clientLimit = Number(env.OAUTH_MAX_CLIENTS);
+    this.clientLimit = Number.isInteger(clientLimit) && clientLimit > 0
+      ? Math.min(clientLimit, MAX_OAUTH_CLIENT_LIMIT)
+      : DEFAULT_OAUTH_CLIENT_LIMIT;
+    this.registrationClientCount = null;
     this.publicUrl = env.PUBLIC_URL ? String(env.PUBLIC_URL).replace(/\/+$/, "") : null;
     this.accessTtlSec = Math.max(60, Number(env.OAUTH_TOKEN_TTL || 3600));
     this.refreshTtlSec = Math.max(300, Number(env.OAUTH_REFRESH_TTL || 30 * 24 * 3600));
@@ -191,7 +204,7 @@ export class WorkerOAuthProvider {
         issuer: origin,
         authorization_endpoint: `${origin}/oauth/authorize`,
         token_endpoint: `${origin}/oauth/token`,
-        registration_endpoint: `${origin}/oauth/register`,
+        ...(this.dynamicRegistrationEnabled ? { registration_endpoint: `${origin}/oauth/register` } : {}),
         revocation_endpoint: `${origin}/oauth/revoke`,
         response_types_supported: ["code"],
         grant_types_supported: ["authorization_code", "refresh_token"],
@@ -202,6 +215,9 @@ export class WorkerOAuthProvider {
     }
 
     if (pathname === "/oauth/register" && request.method === "POST") {
+      if (!this.dynamicRegistrationEnabled) {
+        return jsonResponse({ error: "registration_disabled" }, 404, NO_STORE);
+      }
       return this._handleRegister(request);
     }
 
@@ -227,14 +243,22 @@ export class WorkerOAuthProvider {
   async _handleRegister(request) {
     let body;
     try {
-      body = await request.json();
+      const raw = await readBodyLimited(request, MAX_OAUTH_REGISTER_BODY_BYTES);
+      if (raw === null) {
+        return jsonResponse({ error: "invalid_client_metadata", error_description: "Registration body is too large" }, 413, NO_STORE);
+      }
+      body = JSON.parse(raw);
     } catch {
-      return jsonResponse({ error: "invalid_client_metadata", error_description: "Invalid JSON body" }, 400);
+      return jsonResponse({ error: "invalid_client_metadata", error_description: "Invalid JSON body" }, 400, NO_STORE);
     }
 
-    const redirectUris = Array.isArray(body?.redirect_uris) ? body.redirect_uris.filter((u) => typeof u === "string") : [];
-    if (redirectUris.length === 0) {
-      return jsonResponse({ error: "invalid_redirect_uri", error_description: "redirect_uris is required" }, 400);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return jsonResponse({ error: "invalid_client_metadata", error_description: "Registration metadata must be an object" }, 400, NO_STORE);
+    }
+    const redirectUris = body.redirect_uris;
+    if (!Array.isArray(redirectUris) || redirectUris.length === 0 || redirectUris.length > MAX_REDIRECT_URIS ||
+        redirectUris.some((uri) => typeof uri !== "string" || uri.length > MAX_REDIRECT_URI_LENGTH)) {
+      return jsonResponse({ error: "invalid_redirect_uri", error_description: "Provide one to eight redirect URIs of at most 2048 characters each" }, 400, NO_STORE);
     }
     for (const uri of redirectUris) {
       let parsed;
@@ -252,7 +276,28 @@ export class WorkerOAuthProvider {
       }
     }
 
-    const authMethod = body.token_endpoint_auth_method || "none";
+    const authMethod = body.token_endpoint_auth_method ?? "none";
+    const validMetadataList = (value) =>
+      value === undefined || (Array.isArray(value) && value.length <= 8 &&
+        value.every((item) => typeof item === "string" && item.length <= 64));
+    if (!["none", "client_secret_post", "client_secret_basic"].includes(authMethod) ||
+        (body.client_name !== undefined && typeof body.client_name !== "string") ||
+        !validMetadataList(body.grant_types) || !validMetadataList(body.response_types)) {
+      return jsonResponse({ error: "invalid_client_metadata" }, 400, NO_STORE);
+    }
+
+    // One DO owns this registry. Load at most the first clientLimit rows once per
+    // instance. Keep the limit check, INSERT and count update synchronous.
+    if (this.registrationClientCount === null) {
+      const [{ c }] = this.sql.exec(
+        "SELECT COUNT(*) AS c FROM (SELECT 1 FROM oauth_clients LIMIT ?)",
+        this.clientLimit
+      ).toArray();
+      this.registrationClientCount = Number(c);
+    }
+    if (this.registrationClientCount >= this.clientLimit) {
+      return jsonResponse({ error: "temporarily_unavailable", error_description: "OAuth client registry is full; contact the hub operator" }, 429, NO_STORE);
+    }
     const clientId = `mcp_${randomUrlSafe(18)}`;
     const clientSecret = authMethod === "none" ? null : randomUrlSafe(24);
     const clientName = String(body.client_name || "MCP Client").slice(0, 120);
@@ -274,6 +319,7 @@ export class WorkerOAuthProvider {
       Date.now()
     );
 
+    this.registrationClientCount++;
     this.writeAudit?.({ event: "oauth_client_registered", client_id: clientId, client_name: clientName });
 
     const resp = {
@@ -286,7 +332,7 @@ export class WorkerOAuthProvider {
       token_endpoint_auth_method: authMethod,
     };
     if (clientSecret) resp.client_secret = clientSecret;
-    return jsonResponse(resp, 201);
+    return jsonResponse(resp, 201, NO_STORE);
   }
 
   _validateAuthorizeParams(params) {
