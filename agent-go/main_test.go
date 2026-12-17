@@ -360,3 +360,221 @@ func TestAgentWebSocketEndToEnd(t *testing.T) {
 		t.Fatalf("expected ws_2 success, got %+v", got["ws_2"])
 	}
 }
+
+func TestBackgroundInputPipeAndCloseStdin(t *testing.T) {
+	rt := NewShellRuntime()
+	defer rt.CleanupAll()
+
+	started, err := rt.StartBackground(map[string]any{
+		"command": `while IFS= read -r line; do echo "got:$line"; done`,
+	})
+	if err != nil {
+		t.Fatalf("start bg failed: %v", err)
+	}
+	if ptyVal, ok := started["pty"].(bool); !ok || ptyVal {
+		t.Fatalf("expected pty=false in start result, got %+v", started)
+	}
+	jobID, _ := started["job_id"].(string)
+
+	// Send input with default append_newline=true (LF in pipe mode)
+	inRes, err := rt.SendBackgroundInput(map[string]any{
+		"job_id":  jobID,
+		"input":   "hello_pipe",
+		"wait_ms": 1500,
+	})
+	if err != nil {
+		t.Fatalf("shell_bg_input failed: %v", err)
+	}
+	if ptyVal, ok := inRes["pty"].(bool); !ok || ptyVal {
+		t.Fatalf("expected pty=false in input result, got %+v", inRes)
+	}
+	if wb, _ := inRes["written_bytes"].(int); wb != len("hello_pipe\n") {
+		t.Fatalf("expected written_bytes=%d, got %v", len("hello_pipe\n"), inRes["written_bytes"])
+	}
+	if out, _ := inRes["stdout"].(string); !strings.Contains(out, "got:hello_pipe") {
+		t.Fatalf("expected got:hello_pipe in stdout delta, got %q", out)
+	}
+	if running, _ := inRes["running"].(bool); !running {
+		t.Fatalf("expected job still running before close_stdin, got %+v", inRes)
+	}
+
+	// Verify status includes pty=false in both single and list views
+	st, err := rt.GetBackgroundStatus(map[string]any{"job_id": jobID})
+	if err != nil {
+		t.Fatalf("status failed: %v", err)
+	}
+	if ptyVal, ok := st["pty"].(bool); !ok || ptyVal {
+		t.Fatalf("expected pty=false in status, got %+v", st)
+	}
+	listSt, err := rt.GetBackgroundStatus(map[string]any{})
+	if err != nil {
+		t.Fatalf("list status failed: %v", err)
+	}
+	jobs, _ := listSt["jobs"].([]map[string]any)
+	if len(jobs) == 0 {
+		t.Fatalf("expected at least 1 job in list status")
+	}
+	if _, hasPTY := jobs[0]["pty"].(bool); !hasPTY {
+		t.Fatalf("expected pty field in list status item, got %+v", jobs[0])
+	}
+
+	// Close stdin without input -> loop exits cleanly
+	closeRes, err := rt.SendBackgroundInput(map[string]any{
+		"job_id":      jobID,
+		"close_stdin": true,
+		"wait_ms":     2000,
+	})
+	if err != nil {
+		t.Fatalf("close_stdin failed: %v", err)
+	}
+	if running, _ := closeRes["running"].(bool); running {
+		t.Fatalf("expected job to exit after close_stdin, got %+v", closeRes)
+	}
+	if codePtr, _ := closeRes["exit_code"].(*int); codePtr == nil || *codePtr != 0 {
+		t.Fatalf("expected exit_code=0 after close_stdin, got %+v", closeRes["exit_code"])
+	}
+
+	// Sending input to finished job must return an error
+	if _, err := rt.SendBackgroundInput(map[string]any{
+		"job_id": jobID,
+		"input":  "too_late",
+	}); err == nil {
+		t.Fatalf("expected error sending input to exited job")
+	}
+}
+
+func TestBackgroundPTYStartInputAndSize(t *testing.T) {
+	rt := NewShellRuntime()
+	defer rt.CleanupAll()
+
+	started, err := rt.StartBackground(map[string]any{
+		"command": `if [ -t 0 ]; then echo "IS_TTY"; else echo "NO_TTY"; fi; stty size; read -r line; echo "pty_got:$line"`,
+		"pty":     true,
+		"cols":    100,
+		"rows":    30,
+	})
+	if err != nil {
+		t.Fatalf("start pty bg failed: %v", err)
+	}
+	if ptyVal, ok := started["pty"].(bool); !ok || !ptyVal {
+		t.Fatalf("expected pty=true in start result, got %+v", started)
+	}
+	jobID, _ := started["job_id"].(string)
+
+	// Wait briefly for initial TTY + stty output
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		st, err := rt.GetBackgroundStatus(map[string]any{"job_id": jobID})
+		if err != nil {
+			t.Fatalf("status failed: %v", err)
+		}
+		if out, _ := st["stdout"].(string); strings.Contains(out, "IS_TTY") && strings.Contains(out, "30 100") {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+
+	st, err := rt.GetBackgroundStatus(map[string]any{"job_id": jobID})
+	if err != nil {
+		t.Fatalf("status failed: %v", err)
+	}
+	if ptyVal, ok := st["pty"].(bool); !ok || !ptyVal {
+		t.Fatalf("expected pty=true in status, got %+v", st)
+	}
+	if out, _ := st["stdout"].(string); !strings.Contains(out, "IS_TTY") || !strings.Contains(out, "30 100") {
+		t.Fatalf("expected IS_TTY and '30 100' in PTY stdout, got %q", out)
+	}
+
+	// Send input (default append_newline=true sends \r in PTY mode)
+	inRes, err := rt.SendBackgroundInput(map[string]any{
+		"job_id":  jobID,
+		"input":   "secret_42",
+		"wait_ms": 2000,
+	})
+	if err != nil {
+		t.Fatalf("pty shell_bg_input failed: %v", err)
+	}
+	if ptyVal, ok := inRes["pty"].(bool); !ok || !ptyVal {
+		t.Fatalf("expected pty=true in input result, got %+v", inRes)
+	}
+	if wb, _ := inRes["written_bytes"].(int); wb != len("secret_42\r") {
+		t.Fatalf("expected written_bytes=%d, got %v", len("secret_42\r"), inRes["written_bytes"])
+	}
+	if out, _ := inRes["stdout"].(string); !strings.Contains(out, "pty_got:secret_42") {
+		t.Fatalf("expected pty_got:secret_42 in stdout delta, got %q", out)
+	}
+	if running, _ := inRes["running"].(bool); running {
+		t.Fatalf("expected PTY job to finish after read, got %+v", inRes)
+	}
+}
+
+func TestBackgroundPTYKillCleanup(t *testing.T) {
+	rt := NewShellRuntime()
+	defer rt.CleanupAll()
+
+	started, err := rt.StartBackground(map[string]any{
+		"command": "sleep 30",
+		"pty":     true,
+	})
+	if err != nil {
+		t.Fatalf("start pty bg failed: %v", err)
+	}
+	jobID, _ := started["job_id"].(string)
+
+	rt.mu.Lock()
+	job := rt.bgJobs[jobID]
+	rt.mu.Unlock()
+
+	killRes, err := rt.KillBackground(map[string]any{
+		"job_id": jobID,
+		"signal": "SIGTERM",
+	})
+	if err != nil {
+		t.Fatalf("kill pty bg failed: %v", err)
+	}
+	if wasRunning, _ := killRes["was_running"].(bool); !wasRunning {
+		t.Fatalf("expected was_running=true")
+	}
+
+	select {
+	case <-job.doneCh:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for killed PTY job to exit")
+	}
+
+	job.mu.Lock()
+	running := job.running
+	ptyClosed := job.ptyClosed
+	job.mu.Unlock()
+	if running {
+		t.Fatalf("expected running=false after kill")
+	}
+	if !ptyClosed {
+		t.Fatalf("expected ptyMaster to be closed after kill")
+	}
+}
+
+func TestDispatchShellBgInput(t *testing.T) {
+	rt := NewShellRuntime()
+	defer rt.CleanupAll()
+
+	client, err := NewAgentClient(AgentConfig{
+		HubURL:    "http://127.0.0.1:1",
+		NodeToken: "tok",
+	}, rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Missing job_id returns isError=true
+	errRes := client.dispatchTool("shell_bg_input", map[string]any{"input": "hi"})
+	if !errRes.IsError {
+		t.Fatalf("expected isError=true for missing job_id, got %+v", errRes)
+	}
+
+	// Missing input without close_stdin returns isError=true
+	errRes2 := client.dispatchTool("shell_bg_input", map[string]any{"job_id": "bg_nope"})
+	if !errRes2.IsError {
+		t.Fatalf("expected isError=true for missing input, got %+v", errRes2)
+	}
+}
