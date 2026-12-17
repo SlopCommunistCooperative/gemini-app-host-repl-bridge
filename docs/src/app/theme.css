@@ -607,6 +607,11 @@ figure.shiki:has(.language-bash, .language-sh, .language-powershell) button:hove
 }
 .hook .pull {
   pointer-events: auto;
+  left: -42px;
+  top: -12px;
+  width: 84px;
+  height: 96px;
+  transform-origin: 42px 12px;
 }
 .hook:not(.live) .unit,
 .hook:not(.live) .pull {

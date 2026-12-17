@@ -56,8 +56,15 @@ export const TOY_CSS = `
 .hang .cord { fill: none; stroke: var(--metal-2); stroke-width: 2.5; }
 .hang .chain { stroke: var(--metal-2); stroke-width: 1.5; }
 .hang .bulb { fill: var(--paper); }
-.pull { position: absolute; z-index: 3; left: -30px; top: -4px; width: 60px; height: 72px; padding: 0; border: 0; border-radius: 1rem; background: none; cursor: grab; touch-action: none; transform-origin: 30px 4px; -webkit-tap-highlight-color: transparent; }
+.hang .shade, .hang .stand { transition: filter .16s ease, fill .16s ease; }
+.pull { position: absolute; z-index: 3; left: -42px; top: -12px; width: 84px; height: 96px; padding: 0; border: 0; border-radius: 1.25rem; background: none; cursor: grab; touch-action: none; transform-origin: 42px 12px; transition: background-color .16s ease; -webkit-tap-highlight-color: transparent; }
 .pull:active { cursor: grabbing; }
+.pull:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; background: color-mix(in srgb, var(--wall-press) 55%, transparent); }
+@media (hover: hover) {
+  .pull:hover { background: color-mix(in srgb, var(--wall-press) 45%, transparent); }
+  .hang:has(+ .pull:hover) .shade, .hang:has(+ .pull:focus-visible) .shade { filter: brightness(1.06); }
+  .hang:has(+ .pull:hover) .stand, .hang:has(+ .pull:focus-visible) .stand { fill: var(--ink-wall); }
+}
 ::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 
 .holding, .holding * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }

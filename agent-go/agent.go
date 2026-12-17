@@ -279,6 +279,8 @@ func (a *AgentClient) dispatchTool(tool string, args map[string]any) *mcpResult 
 		payload, err = a.rt.StartBackground(args)
 	case "shell_bg_status":
 		payload, err = a.rt.GetBackgroundStatus(args)
+	case "shell_bg_input":
+		payload, err = a.rt.SendBackgroundInput(args)
 	case "shell_bg_kill":
 		payload, err = a.rt.KillBackground(args)
 	case "read_image":

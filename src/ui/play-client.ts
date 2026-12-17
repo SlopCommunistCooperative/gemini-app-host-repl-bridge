@@ -363,7 +363,9 @@ export const PLAY_CLIENT = `
 
   var night = matchMedia("(prefers-color-scheme: dark)");
   var hang = $("hang"), pull = $("pull"), cord = find(".cord", hang), unit = find(".unit", hang);
+  var MAX_ANGLE = 1.25, MAX_SPIN = 8, MAX_VLEN = 900;
   var anchor = 0, rest = 0, small = 1, len = 0, vlen = 0, angle = 0, spin = 0, hand = null, swinging = false;
+  var flickTimer = 0, transitioning = false, lastFlickAt = 0, draggedFlick = false;
 
   function theme() { return root.dataset.theme || (night.matches ? "dark" : "light"); }
   function showTheme(t) {
@@ -381,14 +383,31 @@ export const PLAY_CLIENT = `
     document.cookie = pull.dataset.cookie + "=" + (root.dataset.theme || "") + ";path=/;samesite=lax;max-age=" + (root.dataset.theme ? 31536000 : 0);
     tellTheme();
   }
+  function clearFlickTimer() {
+    if (flickTimer) { clearTimeout(flickTimer); flickTimer = 0; }
+  }
   function flick() {
+    clearFlickTimer();
+    var now = Date.now();
+    if (transitioning || now - lastFlickAt < 180) return;
+    lastFlickAt = now;
     var next = theme() === "dark" ? "light" : "dark";
     if (!document.startViewTransition || still.matches) { chooseTheme(next); return; }
+    transitioning = true;
     var s = scene.getBoundingClientRect(), x = s.left + anchor + Math.sin(angle) * len, y = s.top + Math.cos(angle) * len + 30;
     var R = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)), where = "px at " + x + "px " + y + "px)";
-    document.startViewTransition(function () { chooseTheme(next); }).ready.then(function () {
+    var vt;
+    try {
+      vt = document.startViewTransition(function () { chooseTheme(next); });
+    } catch (e) {
+      transitioning = false;
+      chooseTheme(next);
+      return;
+    }
+    vt.ready.then(function () {
       root.animate({ clipPath: ["circle(0" + where, "circle(" + R + where] }, { duration: 650, easing: "cubic-bezier(.5,0,.2,1)", pseudoElement: "::view-transition-new(root)" });
     }, function () { /* The page went away or another one began: the theme has changed all the same. */ });
+    Promise.resolve(vt.finished).then(function () { transitioning = false; }, function () { transitioning = false; });
   }
   night.addEventListener("change", tellTheme);
   tellTheme();
@@ -439,16 +458,24 @@ export const PLAY_CLIENT = `
       var dt = clamp((now - last) / 1000, 0.001, 0.024);
       last = now;
       if (hand) {
+        var targetAngle = clamp(Math.atan2(hand.x - anchor, Math.max(20, hand.y)), -MAX_ANGLE, MAX_ANGLE);
+        var targetLen = clamp(Math.hypot(hand.x - anchor, hand.y), rest * 0.7, rest + 44);
         var k = 1 - Math.exp(-dt * 26), was = angle;
-        angle += (Math.atan2(hand.x - anchor, Math.max(20, hand.y)) - angle) * k;
-        len += (clamp(Math.hypot(hand.x - anchor, hand.y), rest * 0.7, rest + 44) - len) * k;
-        spin = (angle - was) / dt * 0.5;
+        angle = clamp(angle + (targetAngle - angle) * k, -MAX_ANGLE, MAX_ANGLE);
+        len = clamp(len + (targetLen - len) * k, Math.max(4, rest * 0.6), rest + 52);
+        spin = clamp((angle - was) / dt * 0.45, -MAX_SPIN, MAX_SPIN);
         vlen = 0;
       } else {
-        spin += (-Math.sin(angle) * 34 - spin * 1.1) * dt;
+        spin = clamp(spin + (-Math.sin(angle) * 34 - spin * 1.35) * dt, -MAX_SPIN, MAX_SPIN);
         angle += spin * dt;
-        vlen += ((rest - len) * 420 - vlen * 13) * dt;
-        len += vlen * dt;
+        if (angle > MAX_ANGLE) { angle = MAX_ANGLE; if (spin > 0) spin = -spin * 0.35; }
+        else if (angle < -MAX_ANGLE) { angle = -MAX_ANGLE; if (spin < 0) spin = -spin * 0.35; }
+        vlen = clamp(vlen + ((rest - len) * 420 - vlen * 14) * dt, -MAX_VLEN, MAX_VLEN);
+        len = clamp(len + vlen * dt, Math.max(4, rest * 0.55), rest + 56);
+      }
+      if (!isFinite(angle) || !isFinite(spin) || !isFinite(len) || !isFinite(vlen)) {
+        angle = spin = vlen = 0;
+        len = rest;
       }
       drawLamp();
       swinging = Boolean(hand) || Math.abs(spin) > 0.02 || Math.abs(angle) > 0.004 || Math.abs(vlen) > 3 || Math.abs(len - rest) > 0.5;
@@ -457,9 +484,11 @@ export const PLAY_CLIENT = `
   }
   var tugged = 0;
   pull.addEventListener("pointerdown", function (e) {
+    clearFlickTimer();
     var x = anchor + Math.sin(angle) * len, y = Math.cos(angle) * len;
-    pull.setPointerCapture(e.pointerId);
+    if (pull.setPointerCapture) { try { pull.setPointerCapture(e.pointerId); } catch (err) {} }
     tugged = 0;
+    draggedFlick = false;
     hand = { x: x, y: y, dx: e.pageX - x, dy: e.pageY - y };
     swing();
   });
@@ -471,22 +500,32 @@ export const PLAY_CLIENT = `
   });
   ["pointerup", "pointercancel"].forEach(function (type) {
     pull.addEventListener(type, function () {
+      if (!hand) return;
       hand = null;
       /* A pull can end off the button, where no click follows. */
-      if (type === "pointerup" && tugged > 12) setTimeout(flick, 60);
+      if (type === "pointerup" && tugged > 12) {
+        draggedFlick = true;
+        clearFlickTimer();
+        flickTimer = setTimeout(function () { flickTimer = 0; flick(); }, 60);
+      }
     });
   });
   pull.addEventListener("click", function (e) {
-    if (e.detail && tugged > 12) return;
-    if (!still.matches) { len += 14; swing(); }
+    if (e.detail && (draggedFlick || tugged > 12)) { draggedFlick = false; tugged = 0; return; }
+    draggedFlick = false;
+    tugged = 0;
+    clearFlickTimer();
+    if (!still.matches) { len = clamp(len + 14, Math.max(4, rest * 0.7), rest + 44); swing(); }
     flick();
   });
-  /* Brushing past sets it swinging. */
+  /* Brushing past sets it swinging, without dodging a pointer aimed at the pull button. */
   scene.addEventListener("pointermove", function (e) {
     if (hand || hang.hidden || still.matches || e.pointerType !== "mouse" || !e.movementX) return;
+    if (e.target === pull || (e.target && e.target.closest && e.target.closest("#pull"))) return;
+    if (pull.matches && pull.matches(":hover")) return;
     var s = scene.getBoundingClientRect();
     if (Math.hypot(e.clientX - s.left - anchor - Math.sin(angle) * len, e.clientY - s.top - Math.cos(angle) * len - 24) > 46) return;
-    spin += clamp(e.movementX, -9, 9) * 0.05;
+    spin = clamp(spin + clamp(e.movementX, -6, 6) * 0.025, -MAX_SPIN, MAX_SPIN);
     swing();
   });
 

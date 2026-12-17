@@ -4,6 +4,12 @@
 
 基于 Node.js 22+（TypeScript / ESM）的本地回环 HTTP-to-stdio MCP 桥接器，为 Gemini for Mac 等 AI 助手提供非沙盒的宿主机 Shell 执行环境、持久化 Node.js REPL、上游 MCP 工具组合以及多设备集群编排能力。
 
+![Host REPL Bridge 多节点控制面板](docs/public/images/hub-dashboard-zh.png)
+
+在 Gemini 中提及 `@Host Repl Bridge`，即可直接在你的 Mac、Windows 电脑、Linux 服务器和已 Root 的 Android 手机上执行 Shell 命令、运行持久化 Node.js REPL、读取本地截图并调用上游 MCP 服务；所有在线节点与最近执行的命令都会实时显示在控制面板中。
+
+> **使用提示**：在对话中提及 `@Host Repl Bridge` 即可调用宿主机工具；如果长对话触发上下文压缩导致模型不再主动调用，在下一条消息里重新 `@Host Repl Bridge` 一次即可恢复。
+
 ## 快速开始
 
 **macOS：**

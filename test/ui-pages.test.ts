@@ -913,3 +913,257 @@ describe("message page", () => {
     expect(html).toContain("&lt;b&gt;expired&lt;/b&gt;");
   });
 });
+
+describe("ceiling lamp interaction & dashboard UI polish", () => {
+  it("enlarges the ceiling lamp hit area and styles active sessions & activity cleanly", () => {
+    const html = renderDashboardPage();
+    expect(html).toContain("width: 84px; height: 96px;");
+    expect(html).toContain("transform-origin: 42px 12px;");
+    expect(html).toContain(".pull:hover");
+    expect(html).toContain(".pull:focus-visible");
+    expect(html).toContain(".pinned {");
+    expect(html).toContain(".pin-card {");
+    expect(html).toContain(".pin-badge {");
+    expect(html).toContain(".pin-meta {");
+    expect(html).toContain(".pin-out {");
+    expect(html).toContain(".log-head {");
+    expect(html).toContain(".tools {");
+    expect(html).toContain(".pill {");
+    expect(html).toContain(".rec[open] > summary");
+    expect(html).toContain(".rec.bad .rec-out");
+  });
+
+  it("clamps rapid lamp yanks, avoids cursor dodging over #pull, and dedupes flick()", async () => {
+    interface LampEl {
+      id: string;
+      tagName: string;
+      className: string;
+      hidden: boolean;
+      dataset: Record<string, string>;
+      attrs: Record<string, string>;
+      style: Record<string, string>;
+      listeners: Record<string, Array<(ev: Record<string, unknown>) => void>>;
+      addEventListener: (type: string, fn: (ev: Record<string, unknown>) => void) => void;
+      emit: (type: string, ev?: Record<string, unknown>) => void;
+      setAttribute: (k: string, v: string) => void;
+      getAttribute: (k: string) => string | null;
+      getBoundingClientRect: () => {
+        left: number;
+        top: number;
+        right: number;
+        bottom: number;
+        width: number;
+        height: number;
+      };
+      getClientRects: () => Array<{ left: number; top: number; right: number; bottom: number }>;
+      querySelector: (sel: string) => LampEl | null;
+      querySelectorAll: (sel: string) => LampEl[];
+      appendChild: (c: unknown) => unknown;
+      cloneNode: () => LampEl;
+      setPointerCapture: () => void;
+      matches: (sel: string) => boolean;
+      closest: (sel: string) => LampEl | null;
+      animate: () => { onfinish: null };
+      classList: {
+        add: () => void;
+        remove: () => void;
+        contains: () => boolean;
+        toggle: () => boolean;
+      };
+    }
+
+    const mk = (id: string, tagName = "DIV"): LampEl => {
+      const el: LampEl = {
+        id,
+        tagName,
+        className: "",
+        hidden: false,
+        dataset: id === "pull" ? { cookie: "host_repl_theme" } : {},
+        attrs: {},
+        style: {},
+        listeners: {},
+        addEventListener(type, fn) {
+          const list = el.listeners[type] ?? [];
+          list.push(fn);
+          el.listeners[type] = list;
+        },
+        emit(type, ev = {}) {
+          for (const fn of el.listeners[type] ?? []) fn({ target: el, ...ev });
+        },
+        setAttribute(k, v) {
+          el.attrs[k] = String(v);
+        },
+        getAttribute(k) {
+          return el.attrs[k] ?? null;
+        },
+        getBoundingClientRect: () => ({
+          left: 0,
+          top: 0,
+          right: 1000,
+          bottom: 300,
+          width: 1000,
+          height: 300,
+        }),
+        getClientRects: () => [],
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        appendChild: (c) => c,
+        cloneNode: () => el,
+        setPointerCapture: () => {},
+        matches: () => false,
+        closest: (sel) => (sel === "#pull" && id === "pull" ? el : null),
+        animate: () => ({ onfinish: null }),
+        classList: {
+          add: () => {},
+          remove: () => {},
+          contains: () => false,
+          toggle: () => false,
+        },
+      };
+      return el;
+    };
+
+    const scene = mk("scene", "SECTION");
+    const hang = mk("hang", "DIV");
+    const pull = mk("pull", "BUTTON");
+    const cord = mk("cord", "PATH");
+    const unit = mk("unit", "G");
+    const brand = mk("brand", "SPAN");
+    const room = mk("room", "DIV");
+    const cat = mk("cat", "SPAN");
+    const toys = { content: { querySelector: () => cat } };
+    hang.querySelector = (sel) => (sel === ".cord" ? cord : sel === ".unit" ? unit : null);
+
+    let nowMs = 1000;
+    const rafQueue: Array<(t: number) => void> = [];
+    const timers = new Map<number, () => void>();
+    let nextTimerId = 1;
+
+    let transitionCalls = 0;
+    let resolveFinished: (() => void) | null = null;
+    const doc = {
+      hidden: false,
+      cookie: "",
+      documentElement: mk("html", "HTML"),
+      body: mk("body", "BODY"),
+      getElementById: (id: string) =>
+        (({ hang, pull, brand, room, toys }) as Record<string, unknown>)[id] ?? null,
+      querySelector: (sel: string) => (sel === ".scene" ? scene : null),
+      querySelectorAll: () => [],
+      createElement: (tag: string) => mk("", tag.toUpperCase()),
+      createRange: () => ({
+        selectNodeContents: () => {},
+        getClientRects: () => [],
+      }),
+      addEventListener: () => {},
+      startViewTransition: (cb: () => void) => {
+        transitionCalls++;
+        cb();
+        return {
+          ready: Promise.resolve(),
+          finished: new Promise<void>((r) => {
+            resolveFinished = r;
+          }),
+        };
+      },
+    };
+
+    let resizeCb: (() => void) | null = null;
+    const win = {
+      document: doc,
+      innerWidth: 1200,
+      innerHeight: 900,
+      scrollX: 0,
+      scrollY: 0,
+      Date: { now: () => nowMs },
+      performance: { now: () => nowMs },
+      requestAnimationFrame: (fn: (t: number) => void) => {
+        rafQueue.push(fn);
+        return rafQueue.length;
+      },
+      setTimeout: (fn: () => void) => {
+        const id = nextTimerId++;
+        timers.set(id, fn);
+        return id;
+      },
+      clearTimeout: (id: number) => {
+        timers.delete(id);
+      },
+      getComputedStyle: () => ({
+        getPropertyValue: () => "#d3e6f5",
+        gridTemplateRows: "200px",
+        fontSize: "10px",
+      }),
+      matchMedia: () => ({
+        matches: false,
+        addEventListener: () => {},
+      }),
+      ResizeObserver: class {
+        constructor(cb: () => void) {
+          resizeCb = cb;
+        }
+        observe() {}
+      },
+      addEventListener: () => {},
+    };
+
+    new vm.Script(PLAY_CLIENT).runInContext(vm.createContext({ ...win, window: win }));
+
+    // Trigger initial layout so hang is visible (simulate bar gap via empty words -> hang hidden false when gap exists)
+    // Even if hang.hidden is true initially, set it false to test brush + drag behavior directly.
+    if (resizeCb) resizeCb();
+    hang.hidden = false;
+    pull.hidden = false;
+
+    const runFrames = (count: number, dtMs = 16) => {
+      for (let i = 0; i < count; i++) {
+        nowMs += dtMs;
+        const batch = rafQueue.splice(0, rafQueue.length);
+        for (const fn of batch) fn(nowMs);
+      }
+    };
+
+    // 1. Hovering/moving pointer over #pull does not start swinging (no cursor dodge).
+    scene.emit("pointermove", {
+      target: pull,
+      pointerType: "mouse",
+      movementX: 25,
+      clientX: 0,
+      clientY: 20,
+    });
+    expect(rafQueue).toHaveLength(0);
+
+    // 2. Rapid yank stays clamped, finite, and never wraps past ±90deg.
+    pull.emit("pointerdown", { pointerId: 1, pageX: 0, pageY: 40 });
+    pull.emit("pointermove", { pointerId: 1, pageX: 5000, pageY: -4000 });
+    runFrames(4, 2);
+    pull.emit("pointerup", { pointerId: 1, pageX: 5000, pageY: -4000 });
+    runFrames(20, 16);
+
+    expect(cord.attrs.d).toBeDefined();
+    expect(cord.attrs.d).not.toContain("NaN");
+    expect(unit.style.transform).not.toContain("NaN");
+    expect(pull.style.transform).not.toContain("NaN");
+    const rotMatch = /rotate\(([-\d.]+)deg\)/.exec(unit.style.transform || "");
+    expect(rotMatch).not.toBeNull();
+    expect(Math.abs(Number(rotMatch?.[1]))).toBeLessThan(95);
+
+    // 3. Drag-release >12px + trailing click does NOT double-fire flick().
+    pull.emit("click", { detail: 1 });
+    for (const fn of [...timers.values()]) fn();
+    timers.clear();
+    expect(transitionCalls).toBe(1);
+
+    // 4. Rapid click while transition is still in-flight is ignored.
+    nowMs += 500;
+    pull.emit("click", { detail: 1 });
+    expect(transitionCalls).toBe(1);
+
+    // 5. Once finished settles and cooldown passes, next click toggles cleanly.
+    resolveFinished?.();
+    await new Promise<void>((r) => setImmediate(r));
+    nowMs += 500;
+    pull.emit("click", { detail: 1 });
+    expect(transitionCalls).toBe(2);
+  });
+});
