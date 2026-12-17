@@ -489,7 +489,7 @@
 }
 .solo {
   position: relative;
-  width: min(100%, 50rem);
+  width: min(100%, 38rem);
 }
 .solo > .scr {
   display: block;
@@ -500,12 +500,16 @@
 .sheet {
   display: grid;
   gap: 1rem;
-  padding: clamp(1.25rem, 5vw, 2.25rem);
+  min-width: 0;
+  padding: clamp(1.25rem, 4vw, 2rem);
   border-radius: 0.625rem;
   background: var(--desk);
 }
 .sheet .cmds {
   position: relative;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
   padding: 1rem;
   border-radius: 0.75rem;
   background: var(--terminal);

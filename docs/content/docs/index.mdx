@@ -5,6 +5,18 @@ description: Host REPL Bridge turns Gemini app from a chat client into an all-pu
 
 Many users treat Gemini app as a chat client. Host REPL Bridge turns Gemini app into an all-purpose coding agent on your real machines.
 
+## What It Looks Like in Action
+
+Send a multi-machine request directly in Gemini chat:
+
+> `@Host Repl Bridge` pull the latest commit on `mac` and run `npm test`, then check the container logs on `linux-vps` for errors.
+
+Gemini calls `list_nodes` and `shell_exec`, routes each command to the matching machine, and brings the test output and log summary back into the same thread. Online nodes, recent commands, and run durations show up live in the Hub dashboard:
+
+![Host REPL Bridge Fleet Dashboard](/images/hub-dashboard-en.png)
+
+> **Tip**: Mention `@Host Repl Bridge` in your prompt whenever you want Gemini to run commands on your machines. In long chats, if context compaction makes Gemini stop calling host tools, mention `@Host Repl Bridge` again in your next message to re-engage it.
+
 ## What Gemini App Can Do
 
 - Gemini edits local repositories, runs builds, executes test suites, manages background dev servers, and pushes git commits directly on your host.

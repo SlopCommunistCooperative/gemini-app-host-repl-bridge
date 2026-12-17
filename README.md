@@ -4,6 +4,12 @@ English | [简体中文](README.zh-CN.md)
 
 Node.js 22+ (TypeScript / ESM) loopback HTTP-to-stdio MCP bridge providing host shell execution and a persistent Node.js REPL for Gemini for Mac.
 
+![Host REPL Bridge Fleet Dashboard](docs/public/images/hub-dashboard-en.png)
+
+Mention `@Host Repl Bridge` in Gemini to run shell commands, persistent Node.js REPL scripts, local image reads, and upstream MCP tools across your Mac, Windows desktop, Linux servers, and rooted Android phones, with online nodes and recent commands shown live in the Hub dashboard.
+
+> **Tip**: Mention `@Host Repl Bridge` whenever you want Gemini to call host tools. If a long conversation compacts context and Gemini stops calling them, mention `@Host Repl Bridge` again in your next message to re-engage it.
+
 ## Quick Start
 
 **macOS:**

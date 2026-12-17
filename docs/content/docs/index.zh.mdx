@@ -5,6 +5,18 @@ description: Host REPL Bridge 将 Gemini app 从聊天工具变成全能 Coding 
 
 许多用户将 Gemini app 当作聊天工具。Host REPL Bridge 将 Gemini app 变成运行在你真实机器上的全能 Coding Agent。
 
+## 实际使用效果
+
+你在 Gemini 对话中直接下达跨设备指令：
+
+> `@Host Repl Bridge` 在 `mac` 上拉最新代码并运行 `npm test`，顺便检查 `linux-vps` 上的容器日志有没有报错。
+
+Gemini 会调用 `list_nodes` 和 `shell_exec`，把命令直接路由到对应的真实机器执行，并将测试结果与日志摘要汇总到同一轮回复里。所有在线节点、最近执行的命令和耗时都会实时显示在 Hub 控制面板中：
+
+![Host REPL Bridge 多节点控制面板](/images/hub-dashboard-zh.png)
+
+> **使用提示**：需要操作本机或远端设备时，在消息中直接提及 `@Host Repl Bridge` 即可触发宿主机工具调用。如果长对话发生上下文压缩、模型不再主动调用这些工具，在下一条消息里重新 `@Host Repl Bridge` 一次即可恢复。
+
 ## Gemini App 能做什么
 
 - Gemini 直接在你的宿主机上修改代码库、运行构建、执行测试、管理后台开发服务并提交 Git 代码。

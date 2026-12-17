@@ -94,6 +94,8 @@ export function CeilingLamp() {
   );
 }
 
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+
 /** Swings the lamp: the same pendulum as in the hub's play-client.ts. */
 function hang(hook: HTMLElement, pulled: (x: number, y: number) => void): () => void {
   const cord = hook.querySelector(".cord") as SVGPathElement;
@@ -108,10 +110,18 @@ function hang(hook: HTMLElement, pulled: (x: number, y: number) => void): () => 
   let spin = 0;
   let tugged = 0;
   let swinging = false;
+  let flickTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastFlickAt = 0;
   let hand: { x: number; y: number; dx: number; dy: number } | null = null;
 
   const tip = () => ({ x: Math.sin(angle) * len, y: Math.cos(angle) * len });
 
+  function clearFlickTimer() {
+    if (flickTimer !== null) {
+      clearTimeout(flickTimer);
+      flickTimer = null;
+    }
+  }
   function draw() {
     const { x, y } = tip();
     const to = `translate(${x}px,${y}px) rotate(${-angle * 57.3 - spin * 2}deg) scale(var(--lamp-size, 1))`;
@@ -143,15 +153,16 @@ function hang(hook: HTMLElement, pulled: (x: number, y: number) => void): () => 
       if (hand) {
         const k = 1 - Math.exp(-dt * 26);
         const was = angle;
-        angle += (Math.atan2(hand.x, Math.max(20, hand.y)) - angle) * k;
+        const target = clamp(Math.atan2(hand.x, Math.max(20, hand.y)), -1.25, 1.25);
+        angle = clamp(angle + (target - angle) * k, -1.25, 1.25);
         len += (Math.max(rest * 0.7, Math.min(rest + 44, Math.hypot(hand.x, hand.y))) - len) * k;
-        spin = ((angle - was) / dt) * 0.5;
+        spin = clamp(((angle - was) / dt) * 0.5, -8, 8);
         vlen = 0;
       } else {
-        spin += (-Math.sin(angle) * 34 - spin * 1.1) * dt;
-        angle += spin * dt;
-        vlen += ((rest - len) * 420 - vlen * 13) * dt;
-        len += vlen * dt;
+        spin = clamp(spin + (-Math.sin(angle) * 34 - spin * 1.1) * dt, -8, 8);
+        angle = clamp(angle + spin * dt, -1.25, 1.25);
+        vlen = clamp(vlen + ((rest - len) * 420 - vlen * 13) * dt, -900, 900);
+        len = clamp(len + vlen * dt, rest * 0.5, rest + 60);
       }
       draw();
       swinging =
@@ -165,6 +176,10 @@ function hang(hook: HTMLElement, pulled: (x: number, y: number) => void): () => 
     requestAnimationFrame(step);
   }
   function flick() {
+    clearFlickTimer();
+    const now = performance.now();
+    if (now - lastFlickAt < 180) return;
+    lastFlickAt = now;
     const r = hook.getBoundingClientRect();
     const { x, y } = tip();
     pulled(r.left + x, r.top + y + 30);
@@ -173,6 +188,7 @@ function hang(hook: HTMLElement, pulled: (x: number, y: number) => void): () => 
   pull.addEventListener(
     "pointerdown",
     (e) => {
+      clearFlickTimer();
       const { x, y } = tip();
       pull.setPointerCapture(e.pointerId);
       tugged = 0;
@@ -197,7 +213,10 @@ function hang(hook: HTMLElement, pulled: (x: number, y: number) => void): () => 
       () => {
         hand = null;
         /* A pull can end off the button, where no click follows. */
-        if (type === "pointerup" && tugged > 12) setTimeout(flick, 60);
+        if (type === "pointerup" && tugged > 12) {
+          clearFlickTimer();
+          flickTimer = setTimeout(flick, 60);
+        }
       },
       until,
     );
@@ -219,10 +238,13 @@ function hang(hook: HTMLElement, pulled: (x: number, y: number) => void): () => 
     "pointermove",
     (e) => {
       if (hand || still() || e.pointerType !== "mouse" || !e.movementX) return;
+      if (e.target === pull || (e.target instanceof Node && pull.contains(e.target)) || pull.matches(":hover")) {
+        return;
+      }
       const r = hook.getBoundingClientRect();
       const { x, y } = tip();
       if (Math.hypot(e.clientX - r.left - x, e.clientY - r.top - y - 24) > 46) return;
-      spin += Math.max(-9, Math.min(9, e.movementX)) * 0.05;
+      spin = clamp(spin + Math.max(-9, Math.min(9, e.movementX)) * 0.05, -8, 8);
       swing();
     },
     until,
@@ -234,6 +256,7 @@ function hang(hook: HTMLElement, pulled: (x: number, y: number) => void): () => 
   hook.classList.add("live");
 
   return () => {
+    clearFlickTimer();
     gone.abort();
     resized.disconnect();
   };
