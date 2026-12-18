@@ -15,7 +15,7 @@ RUN npm run build
 FROM node:22-slim AS runtime
 
 RUN apt-get update -qq \
-    && apt-get install -y --no-install-recommends ca-certificates openssh-client \
+    && apt-get install -y --no-install-recommends ca-certificates curl openssh-client tini \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -43,6 +43,6 @@ EXPOSE 18766
 VOLUME ["/data"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD node -e "fetch('http://127.0.0.1:' + (process.env.HOST_REPL_PORT || 18766) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+    CMD exec curl -fsS --max-time 4 "http://127.0.0.1:${HOST_REPL_PORT:-18766}/health" >/dev/null
 
-ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/docker-entrypoint.sh"]
