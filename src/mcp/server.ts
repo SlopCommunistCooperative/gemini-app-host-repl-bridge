@@ -422,11 +422,85 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
     return executeLocal(toolName, rawArgs);
   };
 
+  const mergeAttachedImage = (
+    shellResult: CallToolResult,
+    imgResult: CallToolResult,
+    attachPath: string,
+  ): CallToolResult => {
+    const imgContent = Array.isArray(imgResult.content) ? imgResult.content : [];
+    const imageBlocks = imgContent.filter((item) => item?.type === "image");
+    const imgMeta = parseJsonToolResult(imgResult);
+    const nextContent = Array.isArray(shellResult.content) ? [...shellResult.content] : [];
+
+    const extra: Record<string, unknown> = {};
+    if (!imgResult.isError && imageBlocks.length > 0) {
+      if (imgMeta) {
+        const { ok: _ok, ...rest } = imgMeta;
+        extra.attached_image = rest;
+      } else {
+        extra.attached_image = { path: attachPath };
+      }
+    } else {
+      extra.attached_image_error =
+        typeof imgMeta?.error === "string" && imgMeta.error.length > 0
+          ? imgMeta.error
+          : `Failed to read attached image: ${attachPath}`;
+    }
+
+    const firstTextIdx = nextContent.findIndex((item) => item?.type === "text");
+    let merged = false;
+    if (firstTextIdx !== -1) {
+      const textItem = nextContent[firstTextIdx];
+      if (textItem && textItem.type === "text") {
+        try {
+          const parsed = JSON.parse(textItem.text);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            nextContent[firstTextIdx] = {
+              ...textItem,
+              text: JSON.stringify({ ...(parsed as Record<string, unknown>), ...extra }, null, 2),
+            };
+            merged = true;
+          }
+        } catch {
+          // Fall through to append JSON text block.
+        }
+      }
+    }
+    if (!merged) {
+      nextContent.push({ type: "text", text: JSON.stringify(extra, null, 2) });
+    }
+    if (!imgResult.isError && imageBlocks.length > 0) {
+      nextContent.push(...imageBlocks);
+    }
+
+    return {
+      ...shellResult,
+      content: nextContent,
+    };
+  };
+
   const executeTool = async (
     toolName: string,
     rawArgs: Record<string, unknown>,
   ): Promise<CallToolResult> => {
-    const result = await executeToolInner(toolName, rawArgs);
+    let result: CallToolResult;
+    if (
+      toolName === "shell_exec" &&
+      typeof rawArgs.attach_image_path === "string" &&
+      rawArgs.attach_image_path.trim().length > 0
+    ) {
+      const attachPath = rawArgs.attach_image_path.trim();
+      const { attach_image_path: _omittedAttach, ...shellArgs } = rawArgs;
+      result = await executeToolInner(toolName, shellArgs);
+      const imgArgs: Record<string, unknown> = { path: attachPath };
+      if (typeof rawArgs.node === "string") {
+        imgArgs.node = rawArgs.node;
+      }
+      const imgResult = await executeToolInner("read_image", imgArgs);
+      result = mergeAttachedImage(result, imgResult, attachPath);
+    } else {
+      result = await executeToolInner(toolName, rawArgs);
+    }
     if (deps.ephemeralImages && deps.publicUrl) {
       return attachEphemeralImageUrls(result, deps.ephemeralImages, deps.publicUrl);
     }
@@ -466,7 +540,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
     "shell_exec",
     {
       description:
-        "Execute an unsandboxed shell command directly on the host machine (outside the client sandbox). On Windows, PowerShell runs via UTF-8 -EncodedCommand automatically. Args: { command (required), cwd?, env?, session_id?, timeout_ms?, shell?, login?, max_output_bytes? }. Prefer passing cwd (or a unique session_id to persist cwd/env across calls) instead of prefixing commands with cd.",
+        "Execute an unsandboxed shell command directly on the host machine (outside the client sandbox). On Windows, PowerShell runs via UTF-8 -EncodedCommand automatically. Args: { command (required), cwd?, env?, session_id?, timeout_ms?, shell?, login?, max_output_bytes?, attach_image_path? }. Prefer passing cwd (or a unique session_id to persist cwd/env across calls) instead of prefixing commands with cd.",
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -512,6 +586,12 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
           .int()
           .optional()
           .describe("Max bytes captured for stdout and stderr each (default 65536)."),
+        attach_image_path: z
+          .string()
+          .optional()
+          .describe(
+            "Optional image file path on the target host to read and attach as an image block + ephemeral download_url after the command finishes (eliminating a separate read_image call).",
+          ),
       }),
     },
     (args) => executeTool("shell_exec", args),
