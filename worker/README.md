@@ -6,8 +6,8 @@ Serverless multi-node Hub for `gemini-app-host-repl-bridge`, running on **Cloudf
 
 - **Zero VPS required**: `HubDurableObject` handles OAuth 2.1 (RFC 9728 / 8414 / 7591 / PKCE S256), MCP Streamable HTTP (`/mcp`), dashboard (`/`), and reverse-tunnel agent routing (`/agent/ws`).
 - **WebSocket Hibernation**: Agents connect over `/agent/ws` and send `"ping"` every 30s. The Durable Object uses `setWebSocketAutoResponse("ping", "pong")`, so Cloudflare's edge answers keepalives **without waking the DO**, keeping idle Duration usage near zero.
-- **SQLite Persistence (No KV required)**: OAuth clients, tokens, dynamically enrolled hosts (`registered_nodes`, storing only SHA-256 token hashes), persisted default host (`hub_meta`), node metadata cache, UI sessions, and recent audit logs live inside the Durable Object's embedded SQLite database (`ctx.storage.sql`). Keeping everything in DO SQLite avoids Cloudflare KV write limits and eventual-consistency lag while staying well inside the **Workers Free** plan.
-- **Stateless Worker Preflight**: Before calling `env.HUB_DO.idFromName("main")`, the Worker entry runs `checkWorkerPreflight()` to handle `OPTIONS` CORS preflight (`204`), reject disabled/unauthorized/oversized `POST /agent/register` calls (`403`/`401`/`413`), and reject invalid `GET /agent/ws` requests (`426`/`401`). Bad or unsolicited traffic never wakes the Durable Object, preserving Free-tier DO request and duration quota. Idle pings are answered by edge auto-response with zero SQLite writes.
+- **SQLite Persistence (No KV required)**: OAuth clients, tokens, dynamically enrolled hosts (`registered_nodes`, storing only SHA-256 token hashes), persisted default host (`hub_meta`), node metadata cache, UI sessions, and recent audit logs live inside the Durable Object's embedded SQLite database (`ctx.storage.sql`). Keeping everything in DO SQLite avoids Cloudflare KV write limits and eventual-consistency lag without adding a separate storage service; Workers, Durable Object compute, and SQLite still have independent quotas.
+- **Stateless Worker Preflight**: Before calling `env.HUB_DO.idFromName("main")`, the Worker entry runs `checkWorkerPreflight()` to handle `OPTIONS` CORS preflight (`204`), reject disabled/unauthorized/oversized `POST /agent/register` calls (`403`/`401`/`413`), and reject invalid `GET /agent/ws` requests (`426`/`401`). The Worker also answers `GET /health` without touching the DO and rejects disabled or declared-oversize dynamic OAuth registrations. Other requests may still reach the DO. Use authenticated `GET /api/fleet` for backend diagnostics; the public health response is liveness only.
 - **Zero-disconnect dynamic enrollment**: Adding, approving, rotating, or removing one dynamic host never updates Worker secrets or restarts the Durable Object, so unaffected active agent WebSockets stay connected.
 - **Supported node types**:
   - `agent` (WebSocket reverse-tunnel via `node dist/cli/agent.js --connect https://<your-worker>`)
@@ -102,6 +102,12 @@ All `/api/nodes*` endpoints accept either a Dashboard session cookie (with same-
 - `POST /api/nodes/:id/rotate-token` — issue a new one-time `node_token` for a dynamic node and immediately close its active WebSockets with close code `4003`.
 - `POST /api/nodes/:id/default` — persist `default_node` in DO SQLite (works for any `active` static or dynamic node; `409` if `pending`).
 - `DELETE /api/nodes/:id` — delete a dynamic node and its cached info, close its active WebSockets with close code `4003`, and clear persisted `default_node` if it pointed to that node (`400` on static nodes).
+
+## OAuth client registration and quotas
+
+- Dynamic client registration remains enabled by default for automatic MCP onboarding. Set `OAUTH_DYNAMIC_REGISTRATION="0"` to disable it when all clients are preconfigured (for example, with `OAUTH_CLIENT_ID` and `OAUTH_REDIRECT_URIS`). The discovery document then omits `registration_endpoint`. Existing client IDs and tokens are not removed.
+- `OAUTH_MAX_CLIENTS` caps the total registry (including any configured static entry) for new dynamic registrations. Default: 100; maximum: 1000. A full registry returns HTTP 429 without inserting an OAuth client or audit row. This does not evict existing clients or limit request volume. For publicly reachable dynamic registration, use an edge rate limit as a separate control.
+- Each registration body is limited to 16 KiB, including bodies without `Content-Length`; each registration supports at most eight redirect URIs of up to 2048 characters each.
 
 ## Connect Gemini as Remote MCP
 

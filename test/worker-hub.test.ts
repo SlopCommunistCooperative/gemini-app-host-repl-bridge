@@ -1,8 +1,14 @@
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { AGENT_CLOSE_CODE_REVOKED, MAX_ENROLL_BODY_BYTES } from "../src/hub/enroll-core.js";
+import {
+  AGENT_CLOSE_CODE_REVOKED,
+  MAX_ENROLL_BODY_BYTES,
+  MAX_OAUTH_REGISTER_BODY_BYTES,
+} from "../src/hub/enroll-core.js";
 // @ts-expect-error Worker ESM module has no TypeScript declarations
 import { HubCore } from "../worker/src/hub-do.mjs";
+// @ts-expect-error Worker ESM module has no TypeScript declarations
+import worker from "../worker/src/index.mjs";
 // @ts-expect-error Worker ESM module has no TypeScript declarations
 import { sha256Base64Url, sha256Hex } from "../worker/src/utils.mjs";
 
@@ -165,6 +171,118 @@ describe("Cloudflare Worker Hub (HubCore)", () => {
     else g.WebSocketRequestResponsePair = origWsReqResPair;
   });
 
+  it("serves Worker liveness without touching the DO binding", async () => {
+    const idFromName = vi.fn();
+    const response = await worker.fetch(new Request("https://hub.example/health"), {
+      HUB_DO: { idFromName },
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({
+      ok: true,
+      runtime: "cloudflare-workers-do",
+      transport: "streamable-http",
+    });
+    expect(idFromName).not.toHaveBeenCalled();
+  });
+
+  const registerOAuth = (body: string, headers?: HeadersInit) =>
+    new Request("https://hub.example/oauth/register", { method: "POST", body, headers });
+  const clientMetadata = JSON.stringify({ redirect_uris: ["https://client.example/cb"] });
+
+  it("rejects disabled and declared oversized registrations before the DO", async () => {
+    const idFromName = vi.fn();
+    const binding = { HUB_DO: { idFromName } };
+    const disabled = await worker.fetch(registerOAuth(clientMetadata), {
+      ...binding,
+      OAUTH_DYNAMIC_REGISTRATION: "0",
+    });
+    expect(disabled.status).toBe(404);
+    expect(
+      (await worker.fetch(registerOAuth(clientMetadata), { ...binding, OAUTH_ENABLED: "0" }))
+        .status,
+    ).toBe(404);
+    expect(
+      (
+        await worker.fetch(
+          registerOAuth(clientMetadata, {
+            "Content-Length": String(MAX_OAUTH_REGISTER_BODY_BYTES + 1),
+          }),
+          binding,
+        )
+      ).status,
+    ).toBe(413);
+    expect(idFromName).not.toHaveBeenCalled();
+  });
+
+  it("omits the disabled registration endpoint without disabling static OAuth", async () => {
+    const ctx = createMockCtx();
+    const hub = new HubCore(ctx, {
+      OAUTH_DYNAMIC_REGISTRATION: "0",
+      OAUTH_CLIENT_ID: "configured",
+      OAUTH_REDIRECT_URIS: "https://client.example/cb",
+    });
+    const discovery = await hub.fetch(
+      new Request("https://hub.example/.well-known/oauth-authorization-server"),
+    );
+    expect(await discovery.json()).toMatchObject({
+      token_endpoint: "https://hub.example/oauth/token",
+    });
+    expect((await hub.fetch(registerOAuth(clientMetadata))).status).toBe(404);
+    expect(ctx.storage.sql.exec("SELECT client_id FROM oauth_clients").toArray()).toEqual([
+      { client_id: "configured" },
+    ]);
+    const discoveryAgain = await hub.fetch(
+      new Request("https://hub.example/.well-known/oauth-authorization-server"),
+    );
+    expect(await discoveryAgain.json()).not.toHaveProperty("registration_endpoint");
+  });
+
+  it("does not write for oversized streamed or invalid client metadata", async () => {
+    const ctx = createMockCtx();
+    const hub = new HubCore(ctx, {});
+    const sql = vi.spyOn(ctx.storage.sql, "exec");
+    const oversized = new Request("https://hub.example/oauth/register", {
+      method: "POST",
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(MAX_OAUTH_REGISTER_BODY_BYTES + 1));
+          controller.close();
+        },
+      }),
+      duplex: "half",
+    } as RequestInit);
+    expect((await hub.fetch(oversized)).status).toBe(413);
+    expect(
+      (
+        await hub.fetch(
+          registerOAuth(
+            JSON.stringify({
+              redirect_uris: ["https://client.example/cb"],
+              token_endpoint_auth_method: "unsupported",
+            }),
+          ),
+        )
+      ).status,
+    ).toBe(400);
+    expect(sql).not.toHaveBeenCalled();
+  });
+
+  it("enforces the registry cap across simultaneous requests and a new DO instance", async () => {
+    const ctx = createMockCtx();
+    const env = { OAUTH_MAX_CLIENTS: "1" };
+    const hub = new HubCore(ctx, env);
+    const responses = await Promise.all([
+      hub.fetch(registerOAuth(clientMetadata)),
+      hub.fetch(registerOAuth(clientMetadata)),
+    ]);
+    expect(responses.map((r) => r.status).sort()).toEqual([201, 429]);
+    const restarted = new HubCore(ctx, env);
+    expect((await restarted.fetch(registerOAuth(clientMetadata))).status).toBe(429);
+    expect(ctx.storage.sql.exec("SELECT client_id FROM oauth_clients").toArray()).toHaveLength(1);
+    expect(ctx.storage.sql.exec("SELECT id FROM audit_log").toArray()).toHaveLength(1);
+  });
+
   it("supports OAuth 2.1, WebSocket agent transport, MCP dispatch, offline cache, and Fleet Dashboard", async () => {
     const ctx = createMockCtx();
     const env = {
@@ -192,16 +310,6 @@ describe("Cloudflare Worker Hub (HubCore)", () => {
 
     const req = (pathname: string, init: RequestInit = {}) =>
       new Request(`https://hub.example.workers.dev${pathname}`, init);
-
-    // 1. Health & config warnings
-    const healthRes = await hub.fetch(req("/health"));
-    expect(healthRes.status).toBe(200);
-    const health = await healthRes.json();
-    expect(health.ok).toBe(true);
-    expect(health.runtime).toBe("cloudflare-workers-do");
-    expect(health.hub.total_nodes).toBe(1);
-    expect(health.hub.default_node).toBe("mac");
-    expect(health.hub.warnings.length).toBe(2);
 
     // 2. Unauthorized /mcp returns 401 + WWW-Authenticate
     const unauthRes = await hub.fetch(req("/mcp", { method: "POST", body: "{}" }));
@@ -799,16 +907,13 @@ describe("Cloudflare Worker Hub (HubCore)", () => {
     expect(pendingWs.status).toBe(403);
     expect(await pendingWs.text()).toContain("pending approval");
 
-    // Excluded from MCP list_nodes & /health total_nodes; resolveNodeId throws
+    // Excluded from MCP list_nodes; resolveNodeId throws
     const listed = hub.listNodes();
     expect(listed.total_nodes).toBe(1);
     expect(listed.pending_nodes).toBe(1);
     expect(listed.nodes.map((n: { id: string }) => n.id)).toEqual(["mac"]);
     expect(() => hub.resolveNodeId("edge-1")).toThrow(/pending approval/);
     expect(() => hub.resolveNodeId("missing")).toThrow(/Available nodes: mac$/);
-
-    const health = await (await hub.fetch(req("/health"))).json();
-    expect(health.hub.total_nodes).toBe(1);
 
     // Included in /api/fleet and GET /api/nodes
     const fleet = await (
