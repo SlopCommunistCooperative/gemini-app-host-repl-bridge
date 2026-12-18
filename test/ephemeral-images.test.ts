@@ -343,4 +343,140 @@ describe("GET /ephemeral-image/:id and central MCP wiring", () => {
       shellRuntime.cleanupAll();
     }
   });
+
+  it("supports shell_exec attach_image_path for local, remote, and missing files", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "host-repl-attach-"));
+    const imgPath = path.join(tmpDir, "snap.png");
+    fs.writeFileSync(imgPath, PNG_BYTES);
+    const store = new EphemeralImageStore({ ttlMs: 60_000 });
+    const routes = createEphemeralImageRoutes(store);
+    const shellRuntime = new ShellRuntime();
+    const jsRepl = new JsReplRuntime();
+
+    const dispatched: Array<{ nodeId: string; toolName: string; args: Record<string, unknown> }> = [];
+    const stubRegistry = {
+      enabled: true,
+      localNodeId: "local",
+      defaultNodeId: "local",
+      resolveNodeId: (requested?: string) => requested ?? "local",
+      isLocalNode: (id: string) => id === "local",
+      listNodes: () => ({ defaultNode: "local", nodes: [] }),
+      dispatch: async (
+        nodeId: string,
+        toolName: string,
+        args: Record<string, unknown>,
+      ): Promise<CallToolResult> => {
+        dispatched.push({ nodeId, toolName, args });
+        if (toolName === "shell_exec") {
+          return {
+            isError: false,
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({ ok: true, exit_code: 0, stdout: "tapped\n", stderr: "" }),
+              },
+            ],
+          };
+        }
+        if (toolName === "read_image") {
+          return {
+            isError: false,
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  ok: true,
+                  path: args.path,
+                  mimeType: "image/jpeg",
+                  bytes: JPEG_BYTES.length,
+                }),
+              },
+              { type: "image", data: JPEG_BYTES.toString("base64"), mimeType: "image/jpeg" },
+            ],
+          };
+        }
+        return { isError: false, content: [{ type: "text", text: JSON.stringify({ ok: true }) }] };
+      },
+    } as unknown as NodeRegistry;
+
+    const server = createMcpServer({
+      shellRuntime,
+      jsRepl,
+      nodeRegistry: stubRegistry,
+      ephemeralImages: store,
+      publicUrl: "https://hub.example.com",
+    });
+
+    const client = new Client({ name: "test-client", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+    try {
+      // 1. Local shell_exec with attach_image_path
+      const localRes = (await client.callTool({
+        name: "shell_exec",
+        arguments: {
+          command: "echo hello",
+          attach_image_path: imgPath,
+        },
+      })) as CallToolResult;
+      expect(localRes.isError).toBe(false);
+      expect(localRes.content).toHaveLength(2);
+      expect(localRes.content[1].type).toBe("image");
+      const localMeta = JSON.parse((localRes.content[0] as { type: "text"; text: string }).text);
+      expect(localMeta.ok).toBe(true);
+      expect(localMeta.stdout.trim()).toBe("hello");
+      expect(localMeta.attached_image.path).toBe(imgPath);
+      expect(localMeta.download_url).toMatch(
+        /^https:\/\/hub\.example\.com\/ephemeral-image\/.+\.png$/,
+      );
+      const localHttp = await routes.request(localMeta.download_url);
+      expect(localHttp.status).toBe(200);
+      expect(Buffer.from(await localHttp.arrayBuffer()).equals(PNG_BYTES)).toBe(true);
+
+      // 2. Remote shell_exec strips attach_image_path before dispatch and fetches image from same node
+      const remoteRes = (await client.callTool({
+        name: "shell_exec",
+        arguments: {
+          node: "mi17pm",
+          command: "/data/local/tmp/xaibridge --compact tap 100 200 --snap /data/local/tmp/s.jpg",
+          attach_image_path: "/data/local/tmp/s.jpg",
+        },
+      })) as CallToolResult;
+      expect(remoteRes.isError).toBe(false);
+      expect(dispatched).toHaveLength(2);
+      expect(dispatched[0]).toMatchObject({ nodeId: "mi17pm", toolName: "shell_exec" });
+      expect("attach_image_path" in dispatched[0].args).toBe(false);
+      expect(dispatched[1]).toEqual({
+        nodeId: "mi17pm",
+        toolName: "read_image",
+        args: { path: "/data/local/tmp/s.jpg" },
+      });
+      const remoteMeta = JSON.parse((remoteRes.content[0] as { type: "text"; text: string }).text);
+      expect(remoteMeta.stdout.trim()).toBe("tapped");
+      expect(remoteMeta.attached_image.path).toBe("/data/local/tmp/s.jpg");
+      expect(remoteMeta.download_url).toMatch(
+        /^https:\/\/hub\.example\.com\/ephemeral-image\/.+\.jpg$/,
+      );
+
+      // 3. Missing image file returns attached_image_error without failing shell_exec
+      const missingRes = (await client.callTool({
+        name: "shell_exec",
+        arguments: {
+          command: "echo still-ok",
+          attach_image_path: path.join(tmpDir, "does-not-exist.png"),
+        },
+      })) as CallToolResult;
+      expect(missingRes.isError).toBe(false);
+      const missingMeta = JSON.parse((missingRes.content[0] as { type: "text"; text: string }).text);
+      expect(missingMeta.ok).toBe(true);
+      expect(missingMeta.stdout.trim()).toBe("still-ok");
+      expect(typeof missingMeta.attached_image_error).toBe("string");
+      expect(missingMeta.download_url).toBeUndefined();
+    } finally {
+      await Promise.all([client.close(), server.close()]);
+      shellRuntime.cleanupAll();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
