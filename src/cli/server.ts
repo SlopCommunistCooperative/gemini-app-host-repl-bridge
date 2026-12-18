@@ -86,7 +86,7 @@ const nodeRegistry = new NodeRegistry({
 });
 
 const bgWakeManager = new BgWakeManager({ auditLogger });
-const ephemeralImages = stdioMode ? undefined : new EphemeralImageStore();
+const ephemeralImages = stdioMode ? undefined : EphemeralImageStore.fromEnv();
 
 const makeMcpServer = () =>
   createMcpServer({

@@ -1,8 +1,15 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { Hono } from "hono";
 
+export type EphemeralImageStorageMode = "memory" | "disk";
+
 export interface EphemeralImageStoreOptions {
+  storage?: EphemeralImageStorageMode;
+  dir?: string;
   ttlMs?: number;
   maxEntries?: number;
   maxTotalBytes?: number;
@@ -20,7 +27,11 @@ export interface EphemeralImageEntry {
   mimeType: string;
 }
 
-interface InternalEntry extends EphemeralImageEntry {
+interface InternalEntry {
+  buffer?: Buffer;
+  filePath?: string;
+  size: number;
+  mimeType: string;
   expiresAt: number;
 }
 
@@ -51,19 +62,61 @@ function mimeTypeToExtension(mimeType: string): string {
   }
 }
 
+function parsePositiveNumber(raw: string | undefined): number | undefined {
+  if (!raw) return undefined;
+  const n = Number(raw.trim());
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
 export class EphemeralImageStore {
+  readonly storage: EphemeralImageStorageMode;
+  readonly dir?: string;
+  private readonly ownsDir: boolean;
   private readonly ttlMs: number;
   private readonly maxEntries: number;
   private readonly maxTotalBytes: number;
   private readonly now: () => number;
   private readonly entries = new Map<string, InternalEntry>();
   private totalBytes = 0;
+  private sweepTimer: NodeJS.Timeout | null = null;
 
   constructor(opts?: EphemeralImageStoreOptions) {
+    this.storage = opts?.storage === "disk" ? "disk" : "memory";
+    if (this.storage === "disk") {
+      const customDir = opts?.dir?.trim();
+      if (customDir) {
+        this.dir = path.resolve(customDir);
+        this.ownsDir = false;
+      } else {
+        this.dir = path.join(
+          os.tmpdir(),
+          `host-repl-ephemeral-images-${process.pid}-${crypto.randomBytes(4).toString("hex")}`,
+        );
+        this.ownsDir = true;
+      }
+    } else {
+      this.ownsDir = false;
+    }
     this.ttlMs = opts?.ttlMs ?? DEFAULT_TTL_MS;
     this.maxEntries = opts?.maxEntries ?? DEFAULT_MAX_ENTRIES;
     this.maxTotalBytes = opts?.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES;
     this.now = opts?.now ?? (() => Date.now());
+  }
+
+  static fromEnv(env: NodeJS.ProcessEnv = process.env): EphemeralImageStore {
+    const rawStorage = env.HOST_REPL_EPHEMERAL_IMAGE_STORAGE?.trim().toLowerCase();
+    const storage: EphemeralImageStorageMode = rawStorage === "disk" ? "disk" : "memory";
+    const dir = env.HOST_REPL_EPHEMERAL_IMAGE_DIR?.trim() || undefined;
+    const ttlSec = parsePositiveNumber(env.HOST_REPL_EPHEMERAL_IMAGE_TTL_SEC);
+    const maxEntries = parsePositiveNumber(env.HOST_REPL_EPHEMERAL_IMAGE_MAX_ENTRIES);
+    const maxMb = parsePositiveNumber(env.HOST_REPL_EPHEMERAL_IMAGE_MAX_MB);
+    return new EphemeralImageStore({
+      storage,
+      ...(dir ? { dir } : {}),
+      ...(ttlSec ? { ttlMs: Math.round(ttlSec * 1000) } : {}),
+      ...(maxEntries ? { maxEntries: Math.floor(maxEntries) } : {}),
+      ...(maxMb ? { maxTotalBytes: Math.round(maxMb * 1024 * 1024) } : {}),
+    });
   }
 
   get size(): number {
@@ -76,17 +129,54 @@ export class EphemeralImageStore {
     return this.totalBytes;
   }
 
+  private removeEntry(id: string, entry: InternalEntry): void {
+    this.entries.delete(id);
+    this.totalBytes = Math.max(0, this.totalBytes - entry.size);
+    if (entry.filePath) {
+      try {
+        fs.rmSync(entry.filePath, { force: true });
+      } catch {
+        // Ignore cleanup errors for already-removed temp files.
+      }
+    }
+  }
+
+  private ensureSweepTimer(): void {
+    if (this.storage !== "disk" || this.sweepTimer) return;
+    const intervalMs = Math.max(1000, Math.min(this.ttlMs, 30_000));
+    this.sweepTimer = setInterval(() => {
+      this.pruneExpired();
+      if (this.entries.size === 0 && this.sweepTimer) {
+        clearInterval(this.sweepTimer);
+        this.sweepTimer = null;
+      }
+    }, intervalMs);
+    this.sweepTimer.unref();
+  }
+
   clear(): void {
-    this.entries.clear();
+    if (this.sweepTimer) {
+      clearInterval(this.sweepTimer);
+      this.sweepTimer = null;
+    }
+    for (const [id, entry] of [...this.entries]) {
+      this.removeEntry(id, entry);
+    }
     this.totalBytes = 0;
+    if (this.ownsDir && this.dir) {
+      try {
+        fs.rmSync(this.dir, { recursive: true, force: true });
+      } catch {
+        // Ignore temp dir removal errors.
+      }
+    }
   }
 
   private pruneExpired(): void {
     const current = this.now();
-    for (const [id, entry] of this.entries) {
+    for (const [id, entry] of [...this.entries]) {
       if (entry.expiresAt <= current) {
-        this.entries.delete(id);
-        this.totalBytes -= entry.buffer.length;
+        this.removeEntry(id, entry);
       }
     }
   }
@@ -101,9 +191,10 @@ export class EphemeralImageStore {
       const oldestKey = this.entries.keys().next().value;
       if (!oldestKey) break;
       const oldest = this.entries.get(oldestKey);
-      this.entries.delete(oldestKey);
       if (oldest) {
-        this.totalBytes -= oldest.buffer.length;
+        this.removeEntry(oldestKey, oldest);
+      } else {
+        this.entries.delete(oldestKey);
       }
     }
 
@@ -113,8 +204,17 @@ export class EphemeralImageStore {
     const expiresAt = this.now() + this.ttlMs;
     const ttlSec = Math.max(1, Math.ceil(this.ttlMs / 1000));
 
-    this.entries.set(id, { buffer: data, mimeType, expiresAt });
-    this.totalBytes += data.length;
+    if (this.storage === "disk" && this.dir) {
+      fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+      const filePath = path.join(this.dir, id);
+      fs.writeFileSync(filePath, data, { mode: 0o600 });
+      this.entries.set(id, { filePath, size: data.length, mimeType, expiresAt });
+      this.totalBytes += data.length;
+      this.ensureSweepTimer();
+    } else {
+      this.entries.set(id, { buffer: data, size: data.length, mimeType, expiresAt });
+      this.totalBytes += data.length;
+    }
 
     return { id, expiresAt, ttlSec };
   }
@@ -128,8 +228,20 @@ export class EphemeralImageStore {
       return null;
     }
     if (entry.expiresAt <= this.now()) {
-      this.entries.delete(id);
-      this.totalBytes -= entry.buffer.length;
+      this.removeEntry(id, entry);
+      return null;
+    }
+    if (entry.filePath) {
+      try {
+        const buffer = fs.readFileSync(entry.filePath);
+        return { buffer, mimeType: entry.mimeType };
+      } catch {
+        this.removeEntry(id, entry);
+        return null;
+      }
+    }
+    if (!entry.buffer) {
+      this.removeEntry(id, entry);
       return null;
     }
     return { buffer: entry.buffer, mimeType: entry.mimeType };
