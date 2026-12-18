@@ -480,3 +480,77 @@ describe("GET /ephemeral-image/:id and central MCP wiring", () => {
     }
   });
 });
+
+describe("EphemeralImageStore disk storage mode", () => {
+  it("stores images on disk, serves via HTTP, evicts & expires cleanly, and removes temp dir on clear", async () => {
+    let now = 1_000_000;
+    const store = new EphemeralImageStore({
+      storage: "disk",
+      ttlMs: 10_000,
+      maxEntries: 2,
+      now: () => now,
+    });
+    const routes = createEphemeralImageRoutes(store);
+
+    try {
+      expect(store.storage).toBe("disk");
+      expect(store.dir).toBeTruthy();
+
+      const first = store.put(PNG_BYTES, "image/png");
+      const firstPath = path.join(store.dir!, first.id);
+      expect(fs.existsSync(firstPath)).toBe(true);
+
+      const res = await routes.request(`https://hub.example.com/ephemeral-image/${first.id}`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toBe("image/png");
+      expect(Buffer.from(await res.arrayBuffer()).equals(PNG_BYTES)).toBe(true);
+
+      // FIFO eviction removes oldest file from disk
+      const second = store.put(JPEG_BYTES, "image/jpeg");
+      const third = store.put(PNG_BYTES, "image/png");
+      expect(store.size).toBe(2);
+      expect(fs.existsSync(firstPath)).toBe(false);
+      expect(fs.existsSync(path.join(store.dir!, second.id))).toBe(true);
+      expect(fs.existsSync(path.join(store.dir!, third.id))).toBe(true);
+
+      // TTL expiry removes expired files from disk
+      now += 10_001;
+      expect(store.get(second.id)).toBeNull();
+      expect(store.size).toBe(0);
+      expect(fs.existsSync(path.join(store.dir!, second.id))).toBe(false);
+      expect(fs.existsSync(path.join(store.dir!, third.id))).toBe(false);
+    } finally {
+      const dirPath = store.dir!;
+      store.clear();
+      expect(fs.existsSync(dirPath)).toBe(false);
+    }
+  });
+
+  it("parses HOST_REPL_EPHEMERAL_IMAGE_* environment variables via fromEnv", () => {
+    const defStore = EphemeralImageStore.fromEnv({});
+    expect(defStore.storage).toBe("memory");
+    expect(defStore.dir).toBeUndefined();
+
+    const customDir = fs.mkdtempSync(path.join(os.tmpdir(), "host-repl-custom-dir-"));
+    const diskStore = EphemeralImageStore.fromEnv({
+      HOST_REPL_EPHEMERAL_IMAGE_STORAGE: "disk",
+      HOST_REPL_EPHEMERAL_IMAGE_DIR: customDir,
+      HOST_REPL_EPHEMERAL_IMAGE_TTL_SEC: "45",
+      HOST_REPL_EPHEMERAL_IMAGE_MAX_ENTRIES: "16",
+      HOST_REPL_EPHEMERAL_IMAGE_MAX_MB: "10",
+    });
+    try {
+      expect(diskStore.storage).toBe("disk");
+      expect(diskStore.dir).toBe(customDir);
+      const stored = diskStore.put(PNG_BYTES, "image/png");
+      expect(stored.ttlSec).toBe(45);
+      expect(fs.existsSync(path.join(customDir, stored.id))).toBe(true);
+      diskStore.clear();
+      // Custom user-supplied dir is preserved; only files inside it are removed
+      expect(fs.existsSync(path.join(customDir, stored.id))).toBe(false);
+      expect(fs.existsSync(customDir)).toBe(true);
+    } finally {
+      fs.rmSync(customDir, { recursive: true, force: true });
+    }
+  });
+});
