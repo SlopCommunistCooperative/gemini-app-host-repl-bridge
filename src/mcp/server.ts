@@ -6,6 +6,7 @@ import type { NodeRegistry } from "../hub/registry.js";
 import type { AuditLogger } from "../infra/audit.js";
 import { extractOutputFromMcpResult, summarizeAuditOutput } from "../infra/audit-summary.js";
 import { BgWakeManager, type RemoteBgStatusPayload } from "../runtime/bg-wake.js";
+import { attachEphemeralImageUrls, type EphemeralImageStore } from "../runtime/ephemeral-images.js";
 import { readImageFile } from "../runtime/image.js";
 import type { JsReplRuntime } from "../runtime/js-repl.js";
 import type { ShellRuntime } from "../runtime/shell.js";
@@ -29,6 +30,8 @@ export interface McpServerDeps {
   nodeRegistry?: NodeRegistry;
   bgWakeManager?: BgWakeManager;
   localNodeId?: string;
+  ephemeralImages?: EphemeralImageStore;
+  publicUrl?: string;
 }
 
 function summarizeForAudit(name: string, args: Record<string, unknown>): Record<string, unknown> {
@@ -302,7 +305,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
         : ""),
   });
 
-  const executeTool = async (
+  const executeToolInner = async (
     toolName: string,
     rawArgs: Record<string, unknown>,
   ): Promise<CallToolResult> => {
@@ -417,6 +420,17 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
     }
 
     return executeLocal(toolName, rawArgs);
+  };
+
+  const executeTool = async (
+    toolName: string,
+    rawArgs: Record<string, unknown>,
+  ): Promise<CallToolResult> => {
+    const result = await executeToolInner(toolName, rawArgs);
+    if (deps.ephemeralImages && deps.publicUrl) {
+      return attachEphemeralImageUrls(result, deps.ephemeralImages, deps.publicUrl);
+    }
+    return result;
   };
 
   const withNodeParam = <T extends Record<string, z.ZodTypeAny>>(schema: T) =>
@@ -736,7 +750,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
       "read_image",
       {
         description:
-          "Read an image file from the target host and return it as a native MCP image content block (supports PNG, JPEG, WebP, GIF, BMP, SVG up to 20 MiB). Works on Node.js, Go/Android agent, and SSH nodes.",
+          "Read an image file from the target host and return it as a native MCP image content block (supports PNG, JPEG, WebP, GIF, BMP, SVG up to 20 MiB). Works on Node.js, Go/Android agent, and SSH nodes. When HOST_REPL_PUBLIC_URL is configured, the JSON response also includes a short-lived `download_url` for sandboxed clients whose MCP adapter drops image blocks.",
         annotations: {
           readOnlyHint: true,
           destructiveHint: false,
