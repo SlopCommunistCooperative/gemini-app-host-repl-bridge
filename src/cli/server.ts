@@ -19,6 +19,7 @@ import { loadConfig } from "../infra/config.js";
 import { createMcpServer } from "../mcp/server.js";
 import { UpstreamMcpManager } from "../mcp/upstream/manager.js";
 import { BgWakeManager } from "../runtime/bg-wake.js";
+import { createEphemeralImageRoutes, EphemeralImageStore } from "../runtime/ephemeral-images.js";
 import { JsReplRuntime } from "../runtime/js-repl.js";
 import { ShellRuntime } from "../runtime/shell.js";
 import { hydrateProcessEnvFromUserShell, type ShellEnvStatus } from "../runtime/shell-env.js";
@@ -85,6 +86,7 @@ const nodeRegistry = new NodeRegistry({
 });
 
 const bgWakeManager = new BgWakeManager({ auditLogger });
+const ephemeralImages = stdioMode ? undefined : new EphemeralImageStore();
 
 const makeMcpServer = () =>
   createMcpServer({
@@ -99,6 +101,8 @@ const makeMcpServer = () =>
     nodeRegistry: nodeRegistry.enabled ? nodeRegistry : undefined,
     bgWakeManager,
     localNodeId: config.hub.localNodeId,
+    ephemeralImages,
+    publicUrl: config.publicUrl,
   });
 
 if (stdioMode) {
@@ -290,6 +294,10 @@ if (stdioMode) {
       exposeHeaders: ["Mcp-Session-Id"],
     }),
   );
+
+  if (ephemeralImages) {
+    app.route("/", createEphemeralImageRoutes(ephemeralImages));
+  }
 
   if (inboundOAuth.enabled) {
     app.route("/", inboundOAuth.createRoutes());
@@ -523,6 +531,7 @@ if (stdioMode) {
       transport.close().catch(() => {});
     }
     sessions.clear();
+    ephemeralImages?.clear();
     bgWakeManager.cleanupAll();
     shellRuntime.cleanupAll();
     void nodeRegistry.cleanupAll();
