@@ -353,7 +353,8 @@ describe("GET /ephemeral-image/:id and central MCP wiring", () => {
     const shellRuntime = new ShellRuntime();
     const jsRepl = new JsReplRuntime();
 
-    const dispatched: Array<{ nodeId: string; toolName: string; args: Record<string, unknown> }> = [];
+    const dispatched: Array<{ nodeId: string; toolName: string; args: Record<string, unknown> }> =
+      [];
     const stubRegistry = {
       enabled: true,
       localNodeId: "local",
@@ -468,7 +469,9 @@ describe("GET /ephemeral-image/:id and central MCP wiring", () => {
         },
       })) as CallToolResult;
       expect(missingRes.isError).toBe(false);
-      const missingMeta = JSON.parse((missingRes.content[0] as { type: "text"; text: string }).text);
+      const missingMeta = JSON.parse(
+        (missingRes.content[0] as { type: "text"; text: string }).text,
+      );
       expect(missingMeta.ok).toBe(true);
       expect(missingMeta.stdout.trim()).toBe("still-ok");
       expect(typeof missingMeta.attached_image_error).toBe("string");
@@ -491,13 +494,17 @@ describe("EphemeralImageStore disk storage mode", () => {
       now: () => now,
     });
     const routes = createEphemeralImageRoutes(store);
+    const storeDir = store.dir;
 
     try {
       expect(store.storage).toBe("disk");
-      expect(store.dir).toBeTruthy();
+      expect(storeDir).toBeTruthy();
+      if (!storeDir) {
+        throw new Error("Expected store.dir to be defined in disk storage mode");
+      }
 
       const first = store.put(PNG_BYTES, "image/png");
-      const firstPath = path.join(store.dir!, first.id);
+      const firstPath = path.join(storeDir, first.id);
       expect(fs.existsSync(firstPath)).toBe(true);
 
       const res = await routes.request(`https://hub.example.com/ephemeral-image/${first.id}`);
@@ -510,19 +517,20 @@ describe("EphemeralImageStore disk storage mode", () => {
       const third = store.put(PNG_BYTES, "image/png");
       expect(store.size).toBe(2);
       expect(fs.existsSync(firstPath)).toBe(false);
-      expect(fs.existsSync(path.join(store.dir!, second.id))).toBe(true);
-      expect(fs.existsSync(path.join(store.dir!, third.id))).toBe(true);
+      expect(fs.existsSync(path.join(storeDir, second.id))).toBe(true);
+      expect(fs.existsSync(path.join(storeDir, third.id))).toBe(true);
 
       // TTL expiry removes expired files from disk
       now += 10_001;
       expect(store.get(second.id)).toBeNull();
       expect(store.size).toBe(0);
-      expect(fs.existsSync(path.join(store.dir!, second.id))).toBe(false);
-      expect(fs.existsSync(path.join(store.dir!, third.id))).toBe(false);
+      expect(fs.existsSync(path.join(storeDir, second.id))).toBe(false);
+      expect(fs.existsSync(path.join(storeDir, third.id))).toBe(false);
     } finally {
-      const dirPath = store.dir!;
       store.clear();
-      expect(fs.existsSync(dirPath)).toBe(false);
+      if (storeDir) {
+        expect(fs.existsSync(storeDir)).toBe(false);
+      }
     }
   });
 
