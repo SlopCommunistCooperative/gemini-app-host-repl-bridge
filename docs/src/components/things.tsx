@@ -91,14 +91,14 @@ const DRAWINGS: Record<Kind, (children?: ReactNode) => ReactNode> = {
     </svg>
   ),
   books: () => (
-    <svg viewBox="0 0 190 118">
-      <rect className="b1" x="8" y="82" width="174" height="36" rx="6" />
-      <path className="page" d="M26 90h156v20H26a10 10 0 0 1 0-20z" />
-      <rect className="b2" x="22" y="42" width="150" height="40" rx="6" />
-      <path className="page" d="M40 50h132v24H40a12 12 0 0 1 0-24z" />
-      <rect className="b3" x="4" y="10" width="160" height="32" rx="6" />
-      <path className="page" d="M22 17h142v18H22a9 9 0 0 1 0-18z" />
-      <path className="b2" d="M120 17h14v40l-7-7-7 7z" />
+    <svg viewBox="0 0 190 108">
+      <rect className="b1" x="8" y="72" width="174" height="36" rx="6" />
+      <path className="page" d="M26 80h156v20H26a10 10 0 0 1 0-20z" />
+      <rect className="b2" x="22" y="32" width="150" height="40" rx="6" />
+      <path className="page" d="M40 40h132v24H40a12 12 0 0 1 0-24z" />
+      <rect className="b3" x="4" y="0" width="160" height="32" rx="6" />
+      <path className="page" d="M22 7h142v18H22a9 9 0 0 1 0-18z" />
+      <path className="b2" d="M120 7h14v40l-7-7-7 7z" />
     </svg>
   ),
   plant: () => (
