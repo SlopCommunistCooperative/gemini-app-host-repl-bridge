@@ -324,7 +324,13 @@ describe("host-repl-mcp end-to-end", () => {
     });
     expect(ptyStart.isError).toBe(false);
     expect(ptyStart.data.pty).toBe(true);
-    await new Promise((r) => setTimeout(r, 150));
+    const ptyJobId = String(ptyStart.data.job_id);
+    const promptDeadline = Date.now() + 2000;
+    while (Date.now() < promptDeadline) {
+      const st = await callTool("shell_bg_status", { job_id: ptyJobId });
+      if (String(st.data.stdout).includes("CODE:")) break;
+      await new Promise((r) => setTimeout(r, 30));
+    }
 
     const ptyIn = await callTool("shell_bg_input", {
       job_id: String(ptyStart.data.job_id),

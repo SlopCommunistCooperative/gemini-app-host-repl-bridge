@@ -37,6 +37,8 @@ const MAX_TIMEOUT_MS = Number(process.env.HOST_REPL_MAX_TIMEOUT_MS || 600_000);
 const DEFAULT_MAX_OUTPUT_BYTES = Number(process.env.HOST_REPL_MAX_OUTPUT_BYTES || 65_536);
 const BG_BUFFER_MAX_BYTES = Number(process.env.HOST_REPL_BG_BUFFER_BYTES || 262_144);
 const MAX_SESSIONS = 32;
+const PTY_EXIT_DRAIN_MS = 50;
+const PTY_EXIT_MAX_DRAIN_MS = 300;
 
 export interface ShellSession {
   cwd: string;
@@ -589,12 +591,36 @@ export class ShellRuntime {
     };
 
     if (ptyProcess) {
+      let exitDrainTimer: NodeJS.Timeout | null = null;
+      let exitDrainDeadline = 0;
+
+      const schedulePtyExitDrain = () => {
+        if (job.closed) return;
+        if (exitDrainTimer) clearTimeout(exitDrainTimer);
+        const remaining = Math.max(0, exitDrainDeadline - Date.now());
+        if (remaining === 0) {
+          notifyExit();
+          return;
+        }
+        exitDrainTimer = setTimeout(
+          () => {
+            exitDrainTimer = null;
+            notifyExit();
+          },
+          Math.min(PTY_EXIT_DRAIN_MS, remaining),
+        );
+        exitDrainTimer.unref?.();
+      };
+
       ptyProcess.onData((data: string) => {
         const chunk = Buffer.from(data, "utf8");
         const res = appendRollingBuffer(job.stdout, chunk, BG_BUFFER_MAX_BYTES);
         job.stdout = res.buf;
         if (res.truncated) job.stdoutTruncated = true;
         emitData("stdout", chunk);
+        if (!job.running && !job.closed) {
+          schedulePtyExitDrain();
+        }
       });
 
       ptyProcess.onExit(({ exitCode, signal }) => {
@@ -602,7 +628,9 @@ export class ShellRuntime {
         job.exitCode = exitCode;
         job.signal = signal ? (`SIG${signal}` as NodeJS.Signals) : null;
         job.finishedAt = Date.now();
-        notifyExit();
+        this.notifyLiveChange();
+        exitDrainDeadline = Date.now() + PTY_EXIT_MAX_DRAIN_MS;
+        schedulePtyExitDrain();
       });
     } else if (child) {
       child.stdout?.on("data", (chunk: Buffer) => {
