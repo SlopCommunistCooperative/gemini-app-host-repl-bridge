@@ -110,7 +110,12 @@ describe("interactive background jobs (PTY & shell_bg_input)", () => {
       expect(started.pty).toBe(true);
       expect(started.job_id).toBeTruthy();
 
-      await new Promise((r) => setTimeout(r, 150));
+      const promptDeadline = Date.now() + 2000;
+      while (Date.now() < promptDeadline) {
+        const st = rt.getBackgroundStatus({ job_id: started.job_id });
+        if ("stdout" in st && st.stdout.includes("PROMPT1:")) break;
+        await new Promise((r) => setTimeout(r, 30));
+      }
       const r1 = await rt.sendBackgroundInput({
         job_id: started.job_id,
         input: "hello",
@@ -163,5 +168,63 @@ describe("interactive background jobs (PTY & shell_bg_input)", () => {
     await expect(
       rt.startBackground({ command: "echo hi", pty: true, login: false }),
     ).rejects.toThrow(/PTY mode unavailable.*mock missing node-pty/);
+  });
+
+  it("drains trailing PTY onData chunks arriving right after onExit", async () => {
+    let dataCb: ((data: string) => void) | null = null;
+    let exitCb: ((e: { exitCode: number; signal?: number }) => void) | null = null;
+
+    const rt = new ShellRuntime({
+      loadPty: async () => ({
+        error: null,
+        mod: {
+          spawn: () => ({
+            pid: 99999,
+            onData: (cb) => {
+              dataCb = cb;
+            },
+            onExit: (cb) => {
+              exitCb = cb;
+            },
+            write: (input) => {
+              // Simulate kernel echo followed by onExit racing ahead of trailing PTY output
+              dataCb?.(`${input.trim()}\r\n`);
+              exitCb?.({ exitCode: 0 });
+              setTimeout(() => {
+                dataCb?.("OK:654321\r\n");
+              }, 15);
+            },
+            kill: () => {},
+          }),
+        },
+      }),
+    });
+
+    const started = await rt.startBackground({
+      command: 'printf "CODE:"; read -r code; echo "OK:$code"',
+      pty: true,
+      login: false,
+    });
+
+    let exitStdout = "";
+    const exited = new Promise<void>((resolve) => {
+      rt.onBackgroundExit(started.job_id, () => {
+        const st = rt.getBackgroundStatus({ job_id: started.job_id });
+        if ("stdout" in st) exitStdout = st.stdout;
+        resolve();
+      });
+    });
+
+    const res = await rt.sendBackgroundInput({
+      job_id: started.job_id,
+      input: "654321",
+      wait_ms: 1500,
+    });
+    await exited;
+
+    expect(res.running).toBe(false);
+    expect(res.exit_code).toBe(0);
+    expect(res.stdout).toContain("OK:654321");
+    expect(exitStdout).toContain("OK:654321");
   });
 });
