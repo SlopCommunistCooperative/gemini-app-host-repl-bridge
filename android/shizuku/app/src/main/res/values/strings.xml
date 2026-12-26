@@ -28,12 +28,12 @@
     <string name="notification_title">Host REPL Agent</string>
     <string name="notification_text_idle">Waiting</string>
 
-    <string name="state_stopped">Stopped</string>
+    <string name="state_stopped">Agent stopped</string>
     <string name="state_waiting_shizuku">Waiting for Shizuku. Install and start Shizuku first (on Android 11+ start it from Wireless debugging).</string>
     <string name="state_need_permission">Shizuku is running. Tap “Grant Shizuku permission” to allow access.</string>
     <string name="state_connecting">Connecting to Shizuku user service…</string>
     <string name="state_starting_agent">Starting host-repl-agent…</string>
-    <string name="state_running_detail">Running</string>
+    <string name="state_running_detail">Agent is running</string>
     <string name="state_agent_not_running">Agent is not running; waiting to retry…</string>
     <string name="state_shizuku_too_old">Shizuku API v11 or newer is required.</string>
     <string name="state_bind_failed">Failed to bind Shizuku user service: %1$s</string>
@@ -44,8 +44,8 @@
     <string name="error_token">Enter the node token from your Hub configuration.</string>
 
     <string name="shizuku_not_running">Shizuku not running</string>
-    <string name="shizuku_ready_authorized">Shizuku %1$d (%2$s, authorized)</string>
-    <string name="shizuku_ready_unauthorized">Shizuku %1$d (%2$s, not authorized)</string>
+    <string name="shizuku_ready_authorized">Shizuku %1$d, %2$s</string>
+    <string name="shizuku_ready_unauthorized">Shizuku %1$d, not authorized</string>
     <string name="shizuku_role_shell">shell uid %1$d</string>
     <string name="shizuku_role_root">root</string>
 </resources>

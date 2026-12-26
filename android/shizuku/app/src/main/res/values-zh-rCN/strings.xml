@@ -28,12 +28,12 @@
     <string name="notification_title">Host REPL Agent</string>
     <string name="notification_text_idle">等待中</string>
 
-    <string name="state_stopped">已停止</string>
+    <string name="state_stopped">Agent 已停止</string>
     <string name="state_waiting_shizuku">等待 Shizuku：请先安装并启动 Shizuku（Android 11 及以上可在“无线调试”中启动）。</string>
     <string name="state_need_permission">Shizuku 已运行，请点击“授权 Shizuku”允许访问。</string>
     <string name="state_connecting">正在连接 Shizuku user service…</string>
     <string name="state_starting_agent">正在启动 host-repl-agent…</string>
-    <string name="state_running_detail">运行中</string>
+    <string name="state_running_detail">Agent 正在运行</string>
     <string name="state_agent_not_running">Agent 未运行，等待重试…</string>
     <string name="state_shizuku_too_old">需要 Shizuku API v11 或更高版本。</string>
     <string name="state_bind_failed">绑定 Shizuku user service 失败：%1$s</string>
@@ -44,8 +44,8 @@
     <string name="error_token">请输入 Hub 配置中的节点 Token。</string>
 
     <string name="shizuku_not_running">Shizuku 未运行</string>
-    <string name="shizuku_ready_authorized">Shizuku %1$d（%2$s，已授权）</string>
-    <string name="shizuku_ready_unauthorized">Shizuku %1$d（%2$s，未授权）</string>
+    <string name="shizuku_ready_authorized">Shizuku %1$d，%2$s</string>
+    <string name="shizuku_ready_unauthorized">Shizuku %1$d，未授权</string>
     <string name="shizuku_role_shell">shell uid %1$d</string>
     <string name="shizuku_role_root">root</string>
 </resources>

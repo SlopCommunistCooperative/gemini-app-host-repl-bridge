@@ -150,26 +150,11 @@ internal fun StatusCard(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Medium,
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (shizuku.available) {
-                                Icons.Rounded.CheckCircle
-                            } else {
-                                Icons.Rounded.Info
-                            },
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = shizukuStatusLabel(shizuku),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Text(
+                        text = shizukuStatusLabel(shizuku),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
             AnimatedVisibility(visible = snapshot.state == AgentState.NEED_PERMISSION) {
@@ -194,16 +179,15 @@ internal fun StatusCard(
 private fun shizukuStatusLabel(shizuku: AgentViewModel.ShizukuStatus): String {
     if (!shizuku.available) return stringResource(R.string.shizuku_not_running)
     if (shizuku.preV11) return stringResource(R.string.state_shizuku_too_old)
+    if (!shizuku.permissionGranted) {
+        return stringResource(R.string.shizuku_ready_unauthorized, shizuku.version)
+    }
     val role = if (shizuku.uid == 0) {
         stringResource(R.string.shizuku_role_root)
     } else {
         stringResource(R.string.shizuku_role_shell, shizuku.uid)
     }
-    return if (shizuku.permissionGranted) {
-        stringResource(R.string.shizuku_ready_authorized, shizuku.version, role)
-    } else {
-        stringResource(R.string.shizuku_ready_unauthorized, shizuku.version, role)
-    }
+    return stringResource(R.string.shizuku_ready_authorized, shizuku.version, role)
 }
 
 @Composable
