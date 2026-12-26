@@ -5,6 +5,13 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -123,13 +130,26 @@ fun AgentRoute(viewModel: AgentViewModel = viewModel()) {
 
     BackHandler(enabled = showOutput) { showOutput = false }
 
-    if (showOutput) {
-        LogsScreen(
-            logs = snapshot.logs,
-            onBack = { showOutput = false },
-        )
-    } else {
-        AgentScreen(
+    AnimatedContent(
+        targetState = showOutput,
+        transitionSpec = {
+            if (targetState) {
+                (slideInHorizontally(animationSpec = tween(300)) { it / 4 } + fadeIn(tween(220))) togetherWith
+                    (slideOutHorizontally(animationSpec = tween(300)) { -it / 4 } + fadeOut(tween(180)))
+            } else {
+                (slideInHorizontally(animationSpec = tween(300)) { -it / 4 } + fadeIn(tween(220))) togetherWith
+                    (slideOutHorizontally(animationSpec = tween(300)) { it / 4 } + fadeOut(tween(180)))
+            }
+        },
+        label = "agent-screen-transition",
+    ) { outputVisible ->
+        if (outputVisible) {
+            LogsScreen(
+                logs = snapshot.logs,
+                onBack = { showOutput = false },
+            )
+        } else {
+            AgentScreen(
             hubUrl = hubUrl,
             onHubUrlChange = {
                 hubUrl = it
@@ -181,9 +201,10 @@ fun AgentRoute(viewModel: AgentViewModel = viewModel()) {
                     }
                 }
             },
-            onStopClick = { viewModel.stopAgent() },
-            onShowOutputClick = { showOutput = true },
-        )
+                onStopClick = { viewModel.stopAgent() },
+                onShowOutputClick = { showOutput = true },
+            )
+        }
     }
 }
 
