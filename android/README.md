@@ -98,7 +98,7 @@ The release APK is signed with the local Android debug keystore so it can be sid
 2. Open **Host REPL Agent**.
 3. Enter the Hub URL, the node token from `nodes.json`, and optionally the node ID.
 4. Tap the start/stop toggle button under the connection fields to start. When Shizuku is running, the app asks for Shizuku permission and (on Android 13+) notification permission; approve both.
-5. The status line shows `Running · pid … · uid …` once the agent is connected. The agent logs stream into the in-app log view (and `/data/local/tmp/host-repl-agent.log` on the device).
+5. The status card shows `Started` once the agent is running, with the Shizuku version and uid shown below it. The agent logs stream into the in-app log view (and `/data/local/tmp/host-repl-agent.log` on the device).
 
 ### How it runs
 

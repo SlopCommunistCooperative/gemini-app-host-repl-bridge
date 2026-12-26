@@ -7,7 +7,7 @@ Jetpack Compose + Material 3 Android app that runs the Go reverse-tunnel agent f
 - `MainActivity.kt` — `ComponentActivity` with `enableEdgeToEdge()` and `setContent`.
 - `Theme.kt` — Material 3 theme with dynamic color and light/dark fallback palettes.
 - `AgentViewModel.kt` — binds `AgentService`, exposes `StateFlow` snapshots and Shizuku status to Compose, persists drafts/config.
-- `AgentScreen.kt` / `AgentComponents.kt` — compact configuration screen, adaptive two-pane tablet layout (configuration + live output), dedicated output page, top app bar overflow menu with Stop.
+- `AgentScreen.kt` / `AgentComponents.kt` — compact configuration screen, adaptive two-pane tablet layout (configuration + live output), dedicated output page, top app bar output icon, and start/stop toggle button.
 - `AgentService.kt` — foreground service (`specialUse`) with notification Stop action; binds the Shizuku user service, polls status/logs, restores on boot/app reopen.
 - `HostReplUserService.kt` — Shizuku user service (runs as uid 2000 / root in a separate process); extracts the Go binary from the APK asset to `/data/local/tmp/host-repl-agent`, supervises it, exposes `start`/`stop`/`status`/`logs` over AIDL.
 - `AgentConfigStore.kt` — SharedPreferences persistence for Hub URL, token, node ID, transport, TLS flag, draft edits, and run-requested state.
