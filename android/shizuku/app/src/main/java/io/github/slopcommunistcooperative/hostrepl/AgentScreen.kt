@@ -377,7 +377,7 @@ fun AgentScreen(
 private fun AgentScreenPreview() {
     HostReplTheme(dynamicColor = false) {
         AgentScreen(
-            hubUrl = "https://repl.indusy.top",
+            hubUrl = "https://your-hub.example.com",
             onHubUrlChange = {},
             hubUrlError = false,
             nodeTokenState = rememberTextFieldState("shizuku-node-token-example"),

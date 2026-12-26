@@ -2,7 +2,6 @@
 <resources>
     <string name="app_name">Host REPL Agent</string>
 
-
     <string name="label_hub_url">Hub URL</string>
     <string name="hint_hub_url">https://your-hub.example.com</string>
     <string name="label_node_token">Node token</string>
@@ -28,8 +27,8 @@
     <string name="notification_text_idle">Waiting</string>
 
     <string name="state_stopped">Stopped</string>
-    <string name="state_waiting_shizuku">Waiting for Shizuku. Install and start Shizuku first (on Android 11+ start it from Wireless debugging).</string>
-    <string name="state_need_permission">Shizuku is running. Tap “Grant Shizuku permission” to allow access.</string>
+    <string name="state_waiting_shizuku">Waiting for Shizuku to start.</string>
+    <string name="state_need_permission">Shizuku permission required.</string>
     <string name="state_connecting">Connecting to Shizuku user service…</string>
     <string name="state_starting_agent">Starting host-repl-agent…</string>
     <string name="state_running_detail">Started</string>
@@ -37,10 +36,10 @@
     <string name="state_shizuku_too_old">Shizuku API v11 or newer is required.</string>
     <string name="state_bind_failed">Failed to bind Shizuku user service: %1$s</string>
     <string name="state_start_failed">Failed to start agent: %1$s</string>
-    <string name="state_permission_denied">Shizuku permission was denied. Tap “Grant Shizuku permission” again.</string>
+    <string name="state_permission_denied">Shizuku permission denied.</string>
     <string name="state_binder_error">Shizuku error: %1$s</string>
-    <string name="error_hub_url">Enter a valid Hub URL starting with http:// or https://</string>
-    <string name="error_token">Enter the node token from your Hub configuration.</string>
+    <string name="error_hub_url">Enter a valid Hub URL starting with http:// or https://.</string>
+    <string name="error_token">Enter the node token.</string>
 
     <string name="shizuku_not_running">Shizuku not running</string>
     <string name="shizuku_ready_authorized">Shizuku %1$d, %2$s</string>

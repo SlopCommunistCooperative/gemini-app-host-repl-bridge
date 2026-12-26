@@ -512,7 +512,7 @@ private fun LogsScreenPreview() {
                 [host-repl] agent spawned (uid=2000)
                 [host-repl-agent] loaded 290 Android root CA certificates
                 [host-repl-agent] starting (gemini-host-repl-agent-go/8f757b4, platform=android, shell=/system/bin/sh, cwd=/data/local/tmp, uid=2000)
-                [host-repl-agent] connecting via WebSocket to wss://repl.indusy.top/agent/ws...
+                [host-repl-agent] connecting via WebSocket to wss://your-hub.example.com/agent/ws...
                 [host-repl-agent] connected as node 'phone'
             """.trimIndent(),
             onBack = {},
