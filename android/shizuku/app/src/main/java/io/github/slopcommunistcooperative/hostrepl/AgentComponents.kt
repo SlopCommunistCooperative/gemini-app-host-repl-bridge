@@ -32,7 +32,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
@@ -51,6 +50,9 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonShapes
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -205,7 +207,9 @@ internal fun ConfigCard(
     onInsecureChange: (Boolean) -> Unit,
     tokenVisible: Boolean,
     onTokenVisibleChange: (Boolean) -> Unit,
+    runEnabled: Boolean,
     onStartClick: () -> Unit,
+    onStopClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Card(
@@ -324,18 +328,36 @@ internal fun ConfigCard(
                     onCheckedChange = onInsecureChange,
                 )
             }
-            Button(
-                onClick = onStartClick,
-                modifier = Modifier.height(52.dp),
-                contentPadding = PaddingValues(horizontal = 24.dp),
+            ToggleButton(
+                checked = runEnabled,
+                onCheckedChange = { enabled ->
+                    if (enabled) onStartClick() else onStopClick()
+                },
+                shapes = ToggleButtonShapes(
+                    shape = CircleShape,
+                    pressedShape = CircleShape,
+                    checkedShape = CircleShape,
+                ),
+                colors = ToggleButtonDefaults.colors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    checkedContainerColor = MaterialTheme.colorScheme.primary,
+                    checkedContentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+                icon = {
+                    Icon(
+                        painter = painterResource(
+                            if (runEnabled) R.drawable.ic_stop else R.drawable.ic_play,
+                        ),
+                        contentDescription = null,
+                    )
+                },
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
+                Text(
+                    text = stringResource(
+                        if (runEnabled) R.string.action_stop else R.string.action_start,
+                    ),
                 )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(text = stringResource(R.string.action_start))
             }
         }
     }

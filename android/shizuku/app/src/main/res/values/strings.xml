@@ -15,8 +15,7 @@
     <string name="action_hide_token">Hide</string>
 
     <string name="action_grant">Grant Shizuku permission</string>
-    <string name="action_start">Start / apply</string>
-    <string name="action_more">More</string>
+    <string name="action_start">Start</string>
     <string name="action_stop">Stop</string>
     <string name="action_logs">View agent output</string>
     <string name="action_back">Back</string>
@@ -28,13 +27,13 @@
     <string name="notification_title">Host REPL Agent</string>
     <string name="notification_text_idle">Waiting</string>
 
-    <string name="state_stopped">Agent stopped</string>
+    <string name="state_stopped">Stopped</string>
     <string name="state_waiting_shizuku">Waiting for Shizuku. Install and start Shizuku first (on Android 11+ start it from Wireless debugging).</string>
     <string name="state_need_permission">Shizuku is running. Tap “Grant Shizuku permission” to allow access.</string>
     <string name="state_connecting">Connecting to Shizuku user service…</string>
     <string name="state_starting_agent">Starting host-repl-agent…</string>
-    <string name="state_running_detail">Agent is running</string>
-    <string name="state_agent_not_running">Agent is not running; waiting to retry…</string>
+    <string name="state_running_detail">Started</string>
+    <string name="state_agent_not_running">Agent not started; retrying…</string>
     <string name="state_shizuku_too_old">Shizuku API v11 or newer is required.</string>
     <string name="state_bind_failed">Failed to bind Shizuku user service: %1$s</string>
     <string name="state_start_failed">Failed to start agent: %1$s</string>

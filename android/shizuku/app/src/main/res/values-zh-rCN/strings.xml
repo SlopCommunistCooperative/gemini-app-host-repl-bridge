@@ -15,8 +15,7 @@
     <string name="action_hide_token">隐藏</string>
 
     <string name="action_grant">授权 Shizuku</string>
-    <string name="action_start">启动 / 应用配置</string>
-    <string name="action_more">更多</string>
+    <string name="action_start">启动</string>
     <string name="action_stop">停止</string>
     <string name="action_logs">查看 Agent 输出</string>
     <string name="action_back">返回</string>
@@ -28,13 +27,13 @@
     <string name="notification_title">Host REPL Agent</string>
     <string name="notification_text_idle">等待中</string>
 
-    <string name="state_stopped">Agent 已停止</string>
+    <string name="state_stopped">已停止</string>
     <string name="state_waiting_shizuku">等待 Shizuku：请先安装并启动 Shizuku（Android 11 及以上可在“无线调试”中启动）。</string>
     <string name="state_need_permission">Shizuku 已运行，请点击“授权 Shizuku”允许访问。</string>
     <string name="state_connecting">正在连接 Shizuku user service…</string>
     <string name="state_starting_agent">正在启动 host-repl-agent…</string>
-    <string name="state_running_detail">Agent 正在运行</string>
-    <string name="state_agent_not_running">Agent 未运行，等待重试…</string>
+    <string name="state_running_detail">已启动</string>
+    <string name="state_agent_not_running">Agent 未启动，等待重试…</string>
     <string name="state_shizuku_too_old">需要 Shizuku API v11 或更高版本。</string>
     <string name="state_bind_failed">绑定 Shizuku user service 失败：%1$s</string>
     <string name="state_start_failed">启动 Agent 失败：%1$s</string>

@@ -97,14 +97,14 @@ The release APK is signed with the local Android debug keystore so it can be sid
    or copy the APK to the phone and open it (allow installing from unknown sources).
 2. Open **Host REPL Agent**.
 3. Enter the Hub URL, the node token from `nodes.json`, and optionally the node ID.
-4. Tap **Start / apply**. When Shizuku is running, the app asks for Shizuku permission and (on Android 13+) notification permission; approve both.
+4. Tap the start/stop toggle button under the connection fields to start. When Shizuku is running, the app asks for Shizuku permission and (on Android 13+) notification permission; approve both.
 5. The status line shows `Running · pid … · uid …` once the agent is connected. The agent logs stream into the in-app log view (and `/data/local/tmp/host-repl-agent.log` on the device).
 
 ### How it runs
 
 - **Identity:** the Go agent runs as Shizuku's uid: `2000` (ADB shell) or `0` (root Shizuku/Sui). With ADB shell identity it can run normal shell commands, `pm`, `am`, `settings`, `screencap`, `input`, and read/write `/sdcard` and `/data/local/tmp`, but it cannot read other apps' private data or write `/data/adb`.
 - **Process:** `AgentService` (foreground service, `specialUse` type) binds to the Shizuku user service `HostReplUserService`. The user service deploys `/data/local/tmp/host-repl-agent` from the APK asset when the asset changes, runs it with the Hub URL and token passed through environment variables, and auto-restarts it after 2 seconds if it exits.
-- **Persistence:** if the app process is killed, the user service (daemon mode) and its agent child keep running. After a reboot the app's `BOOT_COMPLETED` receiver re-starts the foreground service, which waits for Shizuku and reconnects automatically. Tapping **Stop** stops the agent, forgets the run request (so boot will not restart it), and releases the Shizuku user service.
+- **Persistence:** if the app process is killed, the user service (daemon mode) and its agent child keep running. After a reboot the app's `BOOT_COMPLETED` receiver re-starts the foreground service, which waits for Shizuku and reconnects automatically. Toggling it off stops the agent, forgets the run request (so boot will not restart it), and releases the Shizuku user service.
 - **Logs:** in-app log view (last 200 lines polled every 2 seconds) and `/data/local/tmp/host-repl-agent.log`.
 
 ### Limits

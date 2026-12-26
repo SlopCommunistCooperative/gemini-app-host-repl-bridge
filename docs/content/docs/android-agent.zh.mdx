@@ -76,12 +76,12 @@ Shizuku 方式是一个 Android App（`android/shizuku/`，最低 SDK 26）。 A
 1. 你安装 APK：例如执行 `adb install -r dist/host-repl-agent-shizuku-arm64.apk`，或把 APK 拷到手机后打开安装（允许未知来源安装）。
 2. 你打开 **Host REPL Agent**。
 3. 你填写 Hub 地址、`nodes.json` 中的节点 Token，以及可选的节点 ID（`phone`）。
-4. 你点击 **启动 / 应用配置**。Shizuku 已运行时 App 会请求 Shizuku 授权；Android 13 及以上还会请求通知权限。
+4. 你点击连接配置下方的启动/停止切换按钮来启动。Shizuku 已运行时 App 会请求 Shizuku 授权；Android 13 及以上还会请求通知权限。
 5. Agent 启动后状态栏显示 `运行中 · pid … · uid …`。日志会显示在 App 内，并同时写入 `/data/local/tmp/host-repl-agent.log`。
 
 ### 运作方式
 
 - **身份**：Go Agent 以 Shizuku 的 UID 运行：ADB shell 为 `2000`，root 模式 Shizuku/Sui 为 `0`。ADB shell 身份可以执行常见 shell 命令、`pm`、`am`、`settings`、`screencap`、`input`，读写 `/sdcard` 与 `/data/local/tmp`，但不能读取其他 App 的私有数据，也不能写 `/data/adb`。
 - **进程**：带常驻通知的 `specialUse` 前台服务绑定 Shizuku user service。user service 在 APK 资源变化时重新释放 `/data/local/tmp/host-repl-agent`，通过环境变量传入 Hub 地址和 Token 启动它，并在其退出 2 秒后自动重启。
-- **保活**：App 进程被杀后，Shizuku user service（daemon 模式）及其 Agent 子进程仍继续运行。手机重启后 App 的 `BOOT_COMPLETED` 接收器会重新启动前台服务，等待 Shizuku 并自动重连。点击 **停止** 会停止 Agent、清除运行请求（开机后不再自动启动）并释放 user service。
+- **保活**：App 进程被杀后，Shizuku user service（daemon 模式）及其 Agent 子进程仍继续运行。手机重启后 App 的 `BOOT_COMPLETED` 接收器会重新启动前台服务，等待 Shizuku 并自动重连。再次点击切换按钮可停止 Agent、清除运行请求（开机后不再自动启动）并释放 user service。
 - **限制**：除非 Shizuku 以 root 运行，否则没有 root 权限；不支持动态注册到 Hub；不支持 `js_eval` / `js_reset`；PTY 后台任务依赖 shell SELinux 域对 `/dev/ptmx` 的访问权限。

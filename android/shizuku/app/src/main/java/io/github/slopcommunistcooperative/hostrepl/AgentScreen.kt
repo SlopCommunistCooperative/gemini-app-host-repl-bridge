@@ -24,10 +24,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -215,7 +211,6 @@ fun AgentScreen(
     onStopClick: () -> Unit,
     onShowOutputClick: () -> Unit,
 ) {
-    var menuExpanded by remember { mutableStateOf(false) }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val expanded = maxWidth >= 840.dp
         Scaffold(
@@ -237,33 +232,6 @@ fun AgentScreen(
                                 Icon(
                                     painter = painterResource(R.drawable.ic_terminal),
                                     contentDescription = stringResource(R.string.action_logs),
-                                )
-                            }
-                        }
-                        Box {
-                            IconButton(onClick = { menuExpanded = true }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = stringResource(R.string.action_more),
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = menuExpanded,
-                                onDismissRequest = { menuExpanded = false },
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.action_stop)) },
-                                    leadingIcon = {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_stop),
-                                            contentDescription = null,
-                                        )
-                                    },
-                                    enabled = snapshot.state != AgentState.STOPPED,
-                                    onClick = {
-                                        menuExpanded = false
-                                        onStopClick()
-                                    },
                                 )
                             }
                         }
@@ -310,7 +278,9 @@ fun AgentScreen(
                             onInsecureChange = onInsecureChange,
                             tokenVisible = tokenVisible,
                             onTokenVisibleChange = onTokenVisibleChange,
+                            runEnabled = snapshot.state != AgentState.STOPPED,
                             onStartClick = onStartClick,
+                            onStopClick = onStopClick,
                         )
                     }
                     OutputPane(
@@ -357,7 +327,9 @@ fun AgentScreen(
                             onInsecureChange = onInsecureChange,
                             tokenVisible = tokenVisible,
                             onTokenVisibleChange = onTokenVisibleChange,
+                            runEnabled = snapshot.state != AgentState.STOPPED,
                             onStartClick = onStartClick,
+                            onStopClick = onStopClick,
                         )
                     }
                 }

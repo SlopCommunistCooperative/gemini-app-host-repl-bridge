@@ -76,12 +76,12 @@ The script builds the static Go agent for Android, packages it into the APK as `
 1. You install the APK, for example with `adb install -r dist/host-repl-agent-shizuku-arm64.apk`, or copy it to the phone and open it (allow installing from unknown sources).
 2. You open **Host REPL Agent**.
 3. You enter the Hub URL, the node token from `nodes.json`, and optionally the node ID (`phone`).
-4. You tap **Start / apply**. When Shizuku is running, the app asks for Shizuku permission and, on Android 13+, notification permission.
+4. You tap the start/stop toggle button under the connection fields to start. When Shizuku is running, the app asks for Shizuku permission and, on Android 13+, notification permission.
 5. The status line shows `Running · pid … · uid …` once the agent is up. Logs stream into the in-app log view and `/data/local/tmp/host-repl-agent.log`.
 
 ### How It Runs
 
 - **Identity:** the Go agent runs with Shizuku's UID: `2000` for ADB shell or `0` for root Shizuku/Sui. With ADB shell identity it can run normal shell commands, `pm`, `am`, `settings`, `screencap`, `input`, and read/write `/sdcard` and `/data/local/tmp`, but it cannot read other apps' private data or write `/data/adb`.
 - **Process:** a foreground service (`specialUse` type) with an ongoing notification binds the Shizuku user service. The user service writes `/data/local/tmp/host-repl-agent` from the APK asset when the asset changes, starts it with the Hub URL and token passed through environment variables, and restarts it after 2 seconds if it exits.
-- **Persistence:** if the app process is killed, the Shizuku user service (daemon mode) and the agent child keep running. After a reboot the app's `BOOT_COMPLETED` receiver starts the foreground service again; it waits for Shizuku and reconnects automatically. Tapping **Stop** stops the agent, clears the run request so boot does not restart it, and releases the user service.
+- **Persistence:** if the app process is killed, the Shizuku user service (daemon mode) and the agent child keep running. After a reboot the app's `BOOT_COMPLETED` receiver starts the foreground service again; it waits for Shizuku and reconnects automatically. Toggling it off stops the agent, clears the run request so boot does not restart it, and releases the user service.
 - **Limits:** not root unless Shizuku runs as root; no dynamic Hub enrollment; no `js_eval` / `js_reset`; PTY jobs depend on `/dev/ptmx` access from the shell SELinux domain.
