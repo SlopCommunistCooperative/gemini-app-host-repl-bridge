@@ -31,6 +31,21 @@ jobs:
         working-directory: agent-go
         run: go test -v -race ./...
 
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "platforms;android-37.1" "build-tools;37.0.0" >/dev/null
+
       - name: Resolve release metadata
         id: meta
         run: |
@@ -50,7 +65,7 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
 
-      - name: Build Magisk/KSU zips & standalone binaries
+      - name: Build Magisk zips, Shizuku APKs & standalone binaries
         run: |
           mkdir -p release-assets
           for arch in arm64 arm x86_64; do
@@ -58,6 +73,8 @@ jobs:
             cp "dist/host-repl-agent-magisk-${arch}.zip" "release-assets/host-repl-agent-magisk-${arch}-${{ steps.meta.outputs.version }}.zip"
             unzip -p "dist/host-repl-agent-magisk-${arch}.zip" bin/host-repl-agent > "release-assets/host-repl-agent-linux-${arch}"
             chmod +x "release-assets/host-repl-agent-linux-${arch}"
+            ./android/build-shizuku-apk.sh "$arch" "${{ steps.meta.outputs.version }}" "${{ steps.meta.outputs.version_code }}"
+            cp "dist/host-repl-agent-shizuku-${arch}.apk" "release-assets/host-repl-agent-shizuku-${arch}-${{ steps.meta.outputs.version }}.apk"
           done
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
           ls -lh release-assets
