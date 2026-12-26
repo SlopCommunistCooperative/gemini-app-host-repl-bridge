@@ -1,23 +1,13 @@
 ---
 title: Android Agent
-description: 你通过 Magisk、KernelSU 或 APatch 模块将已 Root 的 Android 手机接入 Hub。
+description: 你通过 Magisk、KernelSU、APatch 模块或 Shizuku 将 Android 手机接入 Hub；Shizuku 方式无需 root。
 ---
 
-`android/` 目录将 Go Agent（`agent-go/`）打包为 Magisk、KernelSU 或 APatch 模块。已 Root 的 Android 设备无需安装 Termux 或 Node.js 即可接入你的 Hub。
+`android/` 目录将 Go Agent（`agent-go/`）打包到 Android 设备：已 Root 的设备使用 Magisk、KernelSU 或 APatch 模块，未 Root 的设备使用 Shizuku App。两种方式都无需安装 Termux 或 Node.js。
 
 ## 支持的工具
 
-Android Agent 支持 `shell_exec`、`shell_session_reset`、`shell_bg_start`、`shell_bg_status`、`shell_bg_kill`、`read_image` 和 `host_status`。该 Agent 不支持 `js_eval` 和 `js_reset`。
-
-## 构建模块安装包
-
-你的构建机器需要安装 Go 1.22+ 和 `zip`：
-
-```bash
-./android/build-magisk-zip.sh arm64   # 或：arm、x86_64
-```
-
-构建脚本将压缩包输出到 `dist/host-repl-agent-magisk-arm64.zip`。
+Android Agent 支持 `shell_exec`、`shell_session_reset`、`shell_bg_start`、`shell_bg_status`、`shell_bg_input`、`shell_bg_kill`、`read_image` 和 `host_status`。该 Agent 不支持 `js_eval` 和 `js_reset`。
 
 ## 在 Hub 注册节点
 
@@ -28,12 +18,26 @@ Android Agent 支持 `shell_exec`、`shell_session_reset`、`shell_bg_start`、`
   "id": "phone",
   "type": "agent",
   "token": "replace-with-strong-random-token",
-  "description": "Rooted Android phone",
+  "description": "Android phone",
   "tags": ["android", "arm64"]
 }
 ```
 
-## 安装到手机
+Go Agent 使用这个静态节点 Token；Go 节点不支持动态注册到 Hub。
+
+## 已 Root：Magisk / KernelSU / APatch
+
+### 构建模块安装包
+
+你的构建机器需要安装 Go 1.22+ 和 `zip`：
+
+```bash
+./android/build-magisk-zip.sh arm64   # 或：arm、x86_64
+```
+
+构建脚本将压缩包输出到 `dist/host-repl-agent-magisk-arm64.zip`。
+
+### 安装到手机
 
 1. 你在 Magisk、KernelSU 或 APatch 管理器中刷入 `dist/host-repl-agent-magisk-arm64.zip`。
 2. 你编辑 `/data/adb/host-repl-agent/config.env`：
@@ -45,3 +49,39 @@ HOST_REPL_NODE_ID=phone
 ```
 
 3. 你重启手机或在管理器中点击该模块的 **Action** 按钮来立即启动 Agent。Agent 将运行日志写入 `/data/adb/host-repl-agent/agent.log`。
+4. 修改 `config.env` 后你可再次点击 **Action** 停止正在运行的 Agent；在管理器中禁用该模块即可关闭开机自启。
+
+## Shizuku（无需 Root）
+
+Shizuku 方式是一个 Android App（`android/shizuku/`，最低 SDK 26）。 App 使用 Jetpack Compose Material 3（动态取色、edge-to-edge、平板双栏布局以及独立输出页）。Shizuku 以 ADB shell 身份（uid 2000）运行 App 的 user service；若 Shizuku 自身以 root 运行，则为 uid 0。user service 会把 APK 内置的 Go Agent 释放到 `/data/local/tmp/host-repl-agent` 并守护运行，因此手机无需 Magisk、root、Termux 或 Node.js 即可接入 Hub。
+
+### 手机上的前置条件
+
+1. 你安装 [Shizuku](https://shizuku.rikka.app/) App。
+2. 你启动 Shizuku：Android 11 及以上可在开发者选项的“无线调试”中配对并从 Shizuku App 内启动；Android 8–10 需要用电脑通过 `adb` 启动；已 Root 的手机可以用 root 模式启动 Shizuku 或使用 Sui，使其开机后自动可用。
+3. Agent 启动前 Shizuku binder 必须已在运行。未 Root 的手机每次重启后都需要重新启动 Shizuku；App 的开机广播接收器会启动前台服务，待 Shizuku 恢复后自动连接。
+
+### 构建 APK
+
+你的构建机器需要 Go 1.22+、JDK 17+，以及带 platform 37.1 和 build-tools 36+ 的 Android SDK。若尚未配置 `JAVA_HOME` 和 `ANDROID_HOME` 请先设置（`$HOME/Android/Sdk` 会被自动识别为 `ANDROID_HOME`）。
+
+```bash
+./android/build-shizuku-apk.sh arm64   # 或：arm、x86_64
+```
+
+构建脚本会为 Android 交叉编译静态 Go Agent，作为 `assets/host-repl-agent` 打包进 APK，执行 Gradle `assembleRelease`，并输出 `dist/host-repl-agent-shizuku-arm64.apk`。Release APK 使用本机 Android debug keystore 签名，可直接侧载安装。
+
+### 安装到手机
+
+1. 你安装 APK：例如执行 `adb install -r dist/host-repl-agent-shizuku-arm64.apk`，或把 APK 拷到手机后打开安装（允许未知来源安装）。
+2. 你打开 **Host REPL Agent**。
+3. 你填写 Hub 地址、`nodes.json` 中的节点 Token，以及可选的节点 ID（`phone`）。
+4. 你点击 **启动 / 应用配置**。Shizuku 已运行时 App 会请求 Shizuku 授权；Android 13 及以上还会请求通知权限。
+5. Agent 启动后状态栏显示 `运行中 · pid … · uid …`。日志会显示在 App 内，并同时写入 `/data/local/tmp/host-repl-agent.log`。
+
+### 运作方式
+
+- **身份**：Go Agent 以 Shizuku 的 UID 运行：ADB shell 为 `2000`，root 模式 Shizuku/Sui 为 `0`。ADB shell 身份可以执行常见 shell 命令、`pm`、`am`、`settings`、`screencap`、`input`，读写 `/sdcard` 与 `/data/local/tmp`，但不能读取其他 App 的私有数据，也不能写 `/data/adb`。
+- **进程**：带常驻通知的 `specialUse` 前台服务绑定 Shizuku user service。user service 在 APK 资源变化时重新释放 `/data/local/tmp/host-repl-agent`，通过环境变量传入 Hub 地址和 Token 启动它，并在其退出 2 秒后自动重启。
+- **保活**：App 进程被杀后，Shizuku user service（daemon 模式）及其 Agent 子进程仍继续运行。手机重启后 App 的 `BOOT_COMPLETED` 接收器会重新启动前台服务，等待 Shizuku 并自动重连。点击 **停止** 会停止 Agent、清除运行请求（开机后不再自动启动）并释放 user service。
+- **限制**：除非 Shizuku 以 root 运行，否则没有 root 权限；不支持动态注册到 Hub；不支持 `js_eval` / `js_reset`；PTY 后台任务依赖 shell SELinux 域对 `/dev/ptmx` 的访问权限。

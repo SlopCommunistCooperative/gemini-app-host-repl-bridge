@@ -55,7 +55,7 @@ npm run lint      # Biome 代码检查与格式校验
 - `src/ui/`：中英文网页（控制面板、登录、OAuth 授权），与 Worker 共用。详见 [`DESIGN.md`](DESIGN.md)
 - `src/infra/`：Zod 校验的配置加载、Bearer Token 鉴权（`timingSafeEqual`）与 JSONL 审计日志
 - `worker/`：基于 Cloudflare Workers + Durable Objects 的 Serverless Hub
-- `agent-go/` 与 `android/`：零依赖 Go 反向隧道 Agent 及 Magisk/KernelSU 模块
+- `agent-go/` 与 `android/`：零依赖 Go 反向隧道 Agent、Magisk/KernelSU/APatch 模块及 Shizuku APK
 - `docs/`：基于 Fumadocs 构建的中英双语用户文档站
 
 ## 核心工具
@@ -160,4 +160,4 @@ docker run -d --name host-repl-hub \
 ## Serverless Hub（Cloudflare Workers）与 Android Go Agent
 
 - **Cloudflare Workers + Durable Objects Hub**：支持零断联主机自动注册（`ENROLL_TOKEN` + `--enroll` / `HOST_REPL_ENROLL_TOKEN`，基于 DO SQLite 持久化无需 KV，支持可选人工审批与控制面板/API 管理）。参见 [`worker/README.md`](worker/README.md)。
-- **Android Go Agent 与 Magisk/KernelSU 模块**：参见 [`android/README.md`](android/README.md)。
+- **Android Go Agent（Magisk/KernelSU/APatch 或 Shizuku）**：参见 [`android/README.md`](android/README.md)。

@@ -53,7 +53,7 @@ npm run lint      # Biome lint & format check
 - `src/ui/`: Web pages (dashboard, sign-in, OAuth consent) in English and Chinese, shared with the Worker. See [`DESIGN.md`](DESIGN.md)
 - `src/infra/`: Zod-validated config, Bearer token auth (`timingSafeEqual`), JSONL audit logger
 - `worker/`: Cloudflare Workers + Durable Objects serverless Hub
-- `agent-go/` & `android/`: Zero-dependency Go reverse-tunnel agent & Magisk/KernelSU module
+- `agent-go/` & `android/`: Zero-dependency Go reverse-tunnel agent, Magisk/KernelSU/APatch module, and Shizuku APK
 
 ## Tools
 
@@ -157,4 +157,4 @@ The entrypoint generates a random bearer token at `/data/token` and prints it to
 ## Serverless Hub (Cloudflare Workers) & Android Go Agent
 
 - **Cloudflare Workers + Durable Objects Hub**: Supports zero-disconnect host auto-enrollment (`ENROLL_TOKEN` + `--enroll` / `HOST_REPL_ENROLL_TOKEN`, DO SQLite persistence with no KV required, optional manual approval, and Dashboard/API management). See [`worker/README.md`](worker/README.md).
-- **Android Go Agent & Magisk/KernelSU Module**: See [`android/README.md`](android/README.md).
+- **Android Go Agent (Magisk/KernelSU/APatch or Shizuku)**: See [`android/README.md`](android/README.md).
