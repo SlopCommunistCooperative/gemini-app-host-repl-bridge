@@ -56,6 +56,7 @@ class AgentService : Service() {
     private var pollScheduled = false
     private var foregroundStarted = false
     private var destroyed = false
+    @Volatile private var lifecycleGen = 0
 
     private val userServiceArgs: Shizuku.UserServiceArgs by lazy {
         Shizuku.UserServiceArgs(ComponentName(packageName, HostReplUserService::class.java.name))
@@ -81,6 +82,7 @@ class AgentService : Service() {
             pollScheduled = false
             mainHandler.removeCallbacks(pollRunnable)
             mainHandler.removeCallbacks(retryRunnable)
+            mainHandler.removeCallbacks(bindTimeoutRunnable)
             if (desiredRunning) {
                 setState(AgentState.WAITING_SHIZUKU, getString(R.string.state_waiting_shizuku))
             } else {
@@ -105,6 +107,16 @@ class AgentService : Service() {
         }
 
     private val retryRunnable = Runnable { tryBindNow() }
+
+    private val bindTimeoutRunnable = Runnable {
+        if (!bindingInProgress || destroyed || !desiredRunning) return@Runnable
+        bindingInProgress = false
+        setState(
+            AgentState.ERROR,
+            getString(R.string.state_bind_failed, "timeout"),
+        )
+        scheduleRetry()
+    }
 
     private val pollRunnable = Runnable {
         pollScheduled = false
@@ -136,6 +148,7 @@ class AgentService : Service() {
 
     private val userServiceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            mainHandler.removeCallbacks(bindTimeoutRunnable)
             bindingInProgress = false
             if (destroyed || !desiredRunning) return
             if (service == null || !service.pingBinder()) {
@@ -152,6 +165,7 @@ class AgentService : Service() {
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            mainHandler.removeCallbacks(bindTimeoutRunnable)
             bindingInProgress = false
             remote = null
             pollScheduled = false
@@ -167,6 +181,7 @@ class AgentService : Service() {
         }
 
         override fun onNullBinding(name: ComponentName?) {
+            mainHandler.removeCallbacks(bindTimeoutRunnable)
             bindingInProgress = false
             if (desiredRunning && !destroyed) {
                 setState(
@@ -211,7 +226,17 @@ class AgentService : Service() {
             return START_NOT_STICKY
         }
 
-        startForegroundCompat()
+        if (!startForegroundCompat()) {
+            desiredRunning = false
+            AgentConfigStore.setRunRequested(this, false)
+            setState(
+                AgentState.ERROR,
+                getString(R.string.state_start_failed, "foreground service failed"),
+            )
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        lifecycleGen += 1
         val currentRemote = remote
         if (currentRemote != null) {
             requestStart(currentRemote)
@@ -225,6 +250,7 @@ class AgentService : Service() {
         destroyed = true
         mainHandler.removeCallbacks(pollRunnable)
         mainHandler.removeCallbacks(retryRunnable)
+        mainHandler.removeCallbacks(bindTimeoutRunnable)
         try {
             Shizuku.removeBinderReceivedListener(binderReceivedListener)
             Shizuku.removeBinderDeadListener(binderDeadListener)
@@ -279,22 +305,14 @@ class AgentService : Service() {
 
     private fun stopAgentInternal() {
         desiredRunning = false
+        val stopGen = ++lifecycleGen
         mainHandler.removeCallbacks(pollRunnable)
         mainHandler.removeCallbacks(retryRunnable)
+        mainHandler.removeCallbacks(bindTimeoutRunnable)
         pollScheduled = false
         bindingInProgress = false
         val currentRemote = remote
         remote = null
-        if (currentRemote != null) {
-            try {
-                currentRemote.stop()
-            } catch (_: Throwable) {
-            }
-        }
-        try {
-            Shizuku.unbindUserService(userServiceArgs, userServiceConnection, true)
-        } catch (_: Throwable) {
-        }
         if (foregroundStarted) {
             try {
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -303,17 +321,36 @@ class AgentService : Service() {
             foregroundStarted = false
         }
         setState(AgentState.STOPPED, getString(R.string.state_stopped))
-        stopSelf()
+        Thread({
+            if (lifecycleGen != stopGen) return@Thread
+            if (currentRemote != null) {
+                try {
+                    currentRemote.stop()
+                } catch (_: Throwable) {
+                }
+            }
+            if (lifecycleGen != stopGen) return@Thread
+            try {
+                Shizuku.unbindUserService(userServiceArgs, userServiceConnection, true)
+            } catch (_: Throwable) {
+            }
+            mainHandler.post {
+                if (lifecycleGen == stopGen && !desiredRunning && !destroyed) stopSelf()
+            }
+        }, "host-repl-agent-stop").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     private fun tryBindNow() {
         if (destroyed || !desiredRunning) return
         if (remote != null || bindingInProgress) return
-        if (!Shizuku.pingBinder()) {
-            setState(AgentState.WAITING_SHIZUKU, getString(R.string.state_waiting_shizuku))
-            return
-        }
         try {
+            if (!Shizuku.pingBinder()) {
+                setState(AgentState.WAITING_SHIZUKU, getString(R.string.state_waiting_shizuku))
+                return
+            }
             if (Shizuku.isPreV11()) {
                 setState(AgentState.ERROR, getString(R.string.state_shizuku_too_old))
                 return
@@ -330,10 +367,13 @@ class AgentService : Service() {
         }
 
         bindingInProgress = true
+        mainHandler.removeCallbacks(bindTimeoutRunnable)
+        mainHandler.postDelayed(bindTimeoutRunnable, BIND_TIMEOUT_MS)
         setState(AgentState.CONNECTING, getString(R.string.state_connecting))
         try {
             Shizuku.bindUserService(userServiceArgs, userServiceConnection)
         } catch (t: Throwable) {
+            mainHandler.removeCallbacks(bindTimeoutRunnable)
             bindingInProgress = false
             setState(
                 AgentState.ERROR,
@@ -441,9 +481,9 @@ class AgentService : Service() {
         }
     }
 
-    private fun startForegroundCompat() {
+    private fun startForegroundCompat(): Boolean {
         val notification = buildNotification()
-        try {
+        return try {
             if (Build.VERSION.SDK_INT >= 34) {
                 startForeground(
                     NOTIFICATION_ID,
@@ -454,9 +494,11 @@ class AgentService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
             foregroundStarted = true
+            true
         } catch (t: Throwable) {
             Log.e(TAG, "startForeground failed", t)
             foregroundStarted = false
+            false
         }
     }
 
@@ -514,6 +556,7 @@ class AgentService : Service() {
         private const val NOTIFICATION_ID = 1001
         private const val POLL_INTERVAL_MS = 2000L
         private const val RETRY_INTERVAL_MS = 2000L
+        private const val BIND_TIMEOUT_MS = 10_000L
 
         fun start(context: Context) {
             context.startForegroundService(

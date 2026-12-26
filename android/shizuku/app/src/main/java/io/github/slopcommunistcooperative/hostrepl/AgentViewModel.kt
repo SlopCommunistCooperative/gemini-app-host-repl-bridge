@@ -145,6 +145,7 @@ class AgentViewModel(application: Application) : AndroidViewModel(application) {
             AgentService.start(app)
             null
         } catch (t: Throwable) {
+            AgentConfigStore.setRunRequested(app, false)
             app.getString(R.string.state_binder_error, t.message ?: t.javaClass.simpleName)
         }
     }
