@@ -86,6 +86,12 @@ fun AgentRoute(viewModel: AgentViewModel = viewModel()) {
     var notificationAsked by rememberSaveable { mutableStateOf(false) }
     var showOutput by rememberSaveable { mutableStateOf(false) }
 
+    LaunchedEffect(nodeTokenText) {
+        if (nodeTokenError && nodeTokenText.isNotBlank()) {
+            nodeTokenError = false
+        }
+    }
+
     LaunchedEffect(hubUrl, nodeTokenText, nodeId, transportIndex, insecure) {
         viewModel.saveDraft(
             AgentConfig(
