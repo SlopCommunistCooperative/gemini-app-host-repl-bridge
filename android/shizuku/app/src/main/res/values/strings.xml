@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Host REPL Agent</string>
+
+    <string name="label_hub_url">Hub URL</string>
+    <string name="hint_hub_url">https://your-hub.example.com</string>
+    <string name="label_node_token">Node token</string>
+    <string name="hint_node_token">Token from nodes.json</string>
+    <string name="label_node_id">Node ID (optional)</string>
+    <string name="hint_node_id">phone</string>
+    <string name="label_transport">Transport</string>
+    <string name="label_insecure">Allow self-signed / invalid TLS certificates</string>
+    <string name="action_show_token">Show</string>
+    <string name="action_hide_token">Hide</string>
+
+    <string name="action_grant">Grant Shizuku permission</string>
+    <string name="action_start">Start</string>
+    <string name="action_stop">Stop</string>
+    <string name="action_logs">View agent output</string>
+    <string name="action_back">Back</string>
+    <string name="label_logs">Agent output</string>
+    <string name="logs_empty">No output yet.</string>
+
+    <string name="notification_channel_name">Agent status</string>
+    <string name="notification_channel_description">Keeps the Host REPL reverse-tunnel agent running.</string>
+    <string name="notification_title">Host REPL Agent</string>
+    <string name="notification_text_idle">Waiting</string>
+
+    <string name="state_stopped">Stopped</string>
+    <string name="state_waiting_shizuku">Waiting for Shizuku to start.</string>
+    <string name="state_need_permission">Shizuku permission required.</string>
+    <string name="state_connecting">Connecting to Shizuku user service…</string>
+    <string name="state_starting_agent">Starting host-repl-agent…</string>
+    <string name="state_running_detail">Started</string>
+    <string name="state_agent_not_running">Agent not started; retrying…</string>
+    <string name="state_shizuku_too_old">Shizuku API v11 or newer is required.</string>
+    <string name="state_bind_failed">Failed to bind Shizuku user service: %1$s</string>
+    <string name="state_start_failed">Failed to start agent: %1$s</string>
+    <string name="state_permission_denied">Shizuku permission denied.</string>
+    <string name="state_binder_error">Shizuku error: %1$s</string>
+    <string name="error_hub_url">Enter a valid Hub URL starting with http:// or https://.</string>
+    <string name="error_token">Enter the node token.</string>
+
+    <string name="shizuku_not_running">Shizuku not running</string>
+    <string name="shizuku_ready_authorized">Shizuku %1$d, %2$s</string>
+    <string name="shizuku_ready_unauthorized">Shizuku %1$d, not authorized</string>
+    <string name="shizuku_role_shell">shell uid %1$d</string>
+    <string name="shizuku_role_root">root</string>
+</resources>

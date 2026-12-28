@@ -5,6 +5,11 @@ dist/
 *.jsonl
 token
 android/magisk-module/bin/host-repl-agent
+android/shizuku/.gradle/
+android/shizuku/.kotlin/
+android/shizuku/build/
+android/shizuku/app/build/
+android/shizuku/local.properties
 .wrangler/
 .dev.vars
 docs/.next/

@@ -1,23 +1,13 @@
 ---
 title: Android Agent
-description: You connect a rooted Android phone to your Hub using a Magisk, KernelSU, or APatch module.
+description: You connect an Android phone to your Hub with a Magisk, KernelSU, or APatch module, or with Shizuku without root.
 ---
 
-The `android/` module packages the Go agent (`agent-go/`) for rooted Android devices using Magisk, KernelSU, or APatch. The device joins your Hub without Termux or Node.js.
+The `android/` module packages the Go agent (`agent-go/`) for Android devices. Rooted devices use a Magisk, KernelSU, or APatch module; unrooted devices use the Shizuku app. Neither requires Termux or Node.js.
 
 ## Supported Tools
 
-The Android agent supports `shell_exec`, `shell_session_reset`, `shell_bg_start`, `shell_bg_status`, `shell_bg_kill`, `read_image`, and `host_status`. It does not support `js_eval` or `js_reset`.
-
-## Build the Module Zip
-
-Your build machine requires Go 1.22+ and `zip`:
-
-```bash
-./android/build-magisk-zip.sh arm64   # or: arm, x86_64
-```
-
-The script writes the zip archive to `dist/host-repl-agent-magisk-arm64.zip`.
+The Android agent supports `shell_exec`, `shell_session_reset`, `shell_bg_start`, `shell_bg_status`, `shell_bg_input`, `shell_bg_kill`, `read_image`, and `host_status`. It does not support `js_eval` or `js_reset`.
 
 ## Register the Node on Your Hub
 
@@ -28,12 +18,26 @@ You add an `agent` entry to your Hub's `nodes.json` and reload the Hub:
   "id": "phone",
   "type": "agent",
   "token": "replace-with-strong-random-token",
-  "description": "Rooted Android phone",
+  "description": "Android phone",
   "tags": ["android", "arm64"]
 }
 ```
 
-## Install on the Device
+The Go agent uses this static node token; dynamic Hub enrollment is not implemented on Go nodes.
+
+## Rooted Android: Magisk / KernelSU / APatch
+
+### Build the Module Zip
+
+Your build machine requires Go 1.22+ and `zip`:
+
+```bash
+./android/build-magisk-zip.sh arm64   # or: arm, x86_64
+```
+
+The script writes the zip archive to `dist/host-repl-agent-magisk-arm64.zip`.
+
+### Install on the Phone
 
 1. You flash `dist/host-repl-agent-magisk-arm64.zip` in Magisk, KernelSU, or APatch Manager.
 2. You edit `/data/adb/host-repl-agent/config.env`:
@@ -45,3 +49,39 @@ HOST_REPL_NODE_ID=phone
 ```
 
 3. You reboot the phone or tap the module's **Action** button to start the agent immediately. The agent writes logs to `/data/adb/host-repl-agent/agent.log`.
+4. You tap **Action** again to stop the running agent after editing `config.env`. Disabling the module in the manager stops auto-start at boot.
+
+## Shizuku (No Root Required)
+
+The Shizuku flavor is an Android app (`android/shizuku/`, min SDK 26). The app uses Jetpack Compose Material 3 with dynamic color, edge-to-edge insets, an adaptive two-pane layout on tablets, and a separate output page. Shizuku runs the app's user service as the ADB shell user (uid 2000) or as root (uid 0) when Shizuku itself runs as root. The user service extracts the bundled Go agent to `/data/local/tmp/host-repl-agent` and supervises it, so the phone joins the Hub without Magisk, root, Termux, or Node.js.
+
+### Prerequisites on the Phone
+
+1. You install the [Shizuku](https://shizuku.rikka.app/) app.
+2. You start Shizuku: on Android 11+ enable Developer options and Wireless debugging, then start Shizuku from its own app; on Android 8–10 start Shizuku with `adb` from a computer. Rooted phones can start Shizuku as root or use Sui so it is available at boot.
+3. The Shizuku binder must be running before the agent can start. On unrooted phones Shizuku has to be started again after each reboot; the app's boot receiver starts its foreground service and connects as soon as Shizuku comes back.
+
+### Build the APK
+
+Your build machine requires Go 1.22+, JDK 17+, and an Android SDK with platform 37.1 and build tools 36+. Set `JAVA_HOME` and `ANDROID_HOME` if they are not already configured (`$HOME/Android/Sdk` is detected as `ANDROID_HOME` automatically).
+
+```bash
+./android/build-shizuku-apk.sh arm64   # or: arm, x86_64
+```
+
+The script builds the static Go agent for Android, packages it into the APK as `assets/host-repl-agent`, runs Gradle `assembleRelease`, and writes `dist/host-repl-agent-shizuku-arm64.apk`. The release APK is signed with the local Android debug keystore so it can be sideloaded directly.
+
+### Install on the Phone
+
+1. You install the APK, for example with `adb install -r dist/host-repl-agent-shizuku-arm64.apk`, or copy it to the phone and open it (allow installing from unknown sources).
+2. You open **Host REPL Agent**.
+3. You enter the Hub URL, the node token from `nodes.json`, and optionally the node ID (`phone`).
+4. You tap the start/stop toggle button under the connection fields to start. When Shizuku is running, the app asks for Shizuku permission and, on Android 13+, notification permission.
+5. The status card shows `Started` once the agent is running, with the Shizuku version and uid shown below it. Logs stream into the in-app log view and `/data/local/tmp/host-repl-agent.log`.
+
+### How It Runs
+
+- **Identity:** the Go agent runs with Shizuku's UID: `2000` for ADB shell or `0` for root Shizuku/Sui. With ADB shell identity it can run normal shell commands, `pm`, `am`, `settings`, `screencap`, `input`, and read/write `/sdcard` and `/data/local/tmp`, but it cannot read other apps' private data or write `/data/adb`.
+- **Process:** a foreground service (`specialUse` type) with an ongoing notification binds the Shizuku user service. The user service writes `/data/local/tmp/host-repl-agent` from the APK asset when the asset changes, starts it with the Hub URL and token passed through environment variables, and restarts it after 2 seconds if it exits.
+- **Persistence:** if the app process is killed, the Shizuku user service (daemon mode) and the agent child keep running. After a reboot the app's `BOOT_COMPLETED` receiver starts the foreground service again; it waits for Shizuku and reconnects automatically. Toggling it off stops the agent, clears the run request so boot does not restart it, and releases the user service.
+- **Limits:** not root unless Shizuku runs as root; no dynamic Hub enrollment; no `js_eval` / `js_reset`; PTY jobs depend on `/dev/ptmx` access from the shell SELinux domain.
