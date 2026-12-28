@@ -7,6 +7,24 @@ val appVersionName = providers.gradleProperty("appVersionName").orElse("1.0.0").
 val appVersionCode = providers.gradleProperty("appVersionCode").orElse("1").get().toInt()
 val generatedAssetsDir = providers.gradleProperty("hostReplAssetsDir").orNull
 
+val signingKeystorePath = providers.environmentVariable("SIGNING_KEYSTORE_PATH").orNull?.takeIf { it.isNotBlank() }
+val signingKeystorePassword = providers.environmentVariable("SIGNING_KEYSTORE_PASSWORD").orNull?.takeIf { it.isNotBlank() }
+val signingKeyAlias = providers.environmentVariable("SIGNING_KEY_ALIAS").orNull?.takeIf { it.isNotBlank() }
+val signingKeyPassword = providers.environmentVariable("SIGNING_KEY_PASSWORD").orNull?.takeIf { it.isNotBlank() }
+val signingEnvironment = listOf(
+    "SIGNING_KEYSTORE_PATH" to signingKeystorePath,
+    "SIGNING_KEYSTORE_PASSWORD" to signingKeystorePassword,
+    "SIGNING_KEY_ALIAS" to signingKeyAlias,
+    "SIGNING_KEY_PASSWORD" to signingKeyPassword,
+)
+val releaseSigningEnabled = signingEnvironment.any { it.second != null }
+if (releaseSigningEnabled) {
+    val missing = signingEnvironment.filter { it.second == null }.map { it.first }
+    check(missing.isEmpty()) {
+        "Incomplete release signing environment; missing: ${missing.joinToString(", ")}"
+    }
+}
+
 android {
     namespace = "io.github.slopcommunistcooperative.hostrepl"
     compileSdk = 37
@@ -22,6 +40,19 @@ android {
 
     if (generatedAssetsDir != null) {
         sourceSets.getByName("main").assets.directories.add(generatedAssetsDir)
+    }
+
+    signingConfigs {
+        if (releaseSigningEnabled) {
+            create("release") {
+                val keystore = file(requireNotNull(signingKeystorePath) { "SIGNING_KEYSTORE_PATH is required" })
+                check(keystore.isFile) { "SIGNING_KEYSTORE_PATH does not point to a file: $keystore" }
+                storeFile = keystore
+                storePassword = requireNotNull(signingKeystorePassword) { "SIGNING_KEYSTORE_PASSWORD is required" }
+                keyAlias = requireNotNull(signingKeyAlias) { "SIGNING_KEY_ALIAS is required" }
+                keyPassword = requireNotNull(signingKeyPassword) { "SIGNING_KEY_PASSWORD is required" }
+            }
+        }
     }
 
     buildFeatures {
@@ -42,9 +73,14 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            // Sideloadable release APK: signed with the local debug keystore unless
-            // the caller replaces this signing config.
-            signingConfig = signingConfigs.getByName("debug")
+            // Sideloadable release APK: use the CI release keystore when the
+            // SIGNING_* environment variables are provided, otherwise fall back
+            // to the local debug keystore for development builds.
+            signingConfig = if (releaseSigningEnabled) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
