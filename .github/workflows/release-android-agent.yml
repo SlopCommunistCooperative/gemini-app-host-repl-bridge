@@ -4,10 +4,11 @@ on:
   push:
     tags:
       - "android-v*"
+      - "apk-v*"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. android-v1.0.2)"
+        description: "Release tag (e.g. android-v1.0.2, apk-v1.0.2, or v1.0.2)"
         required: true
         type: string
 
@@ -63,7 +64,24 @@ jobs:
           else
             TAG="${GITHUB_REF_NAME}"
           fi
-          VERSION="${TAG#android-}"
+          case "$TAG" in
+            apk-*)
+              RELEASE_KIND="apk"
+              VERSION="${TAG#apk-}"
+              ;;
+            android-*)
+              RELEASE_KIND="all"
+              VERSION="${TAG#android-}"
+              ;;
+            v*)
+              RELEASE_KIND="all"
+              VERSION="$TAG"
+              ;;
+            *)
+              echo "::error::Unsupported release tag '$TAG'; expected android-v*, apk-v*, or v*" >&2
+              exit 1
+              ;;
+          esac
           # Derive numeric versionCode from semver (e.g. v1.2.3 -> 10203) or timestamp fallback
           if [[ "$VERSION" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
             VERSION_CODE=$(( ${BASH_REMATCH[1]} * 10000 + ${BASH_REMATCH[2]} * 100 + ${BASH_REMATCH[3]} ))
@@ -71,19 +89,51 @@ jobs:
             VERSION_CODE="$(date +%y%m%d%H)"
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "kind=$RELEASE_KIND" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
 
-      - name: Build Magisk zips, Shizuku APKs & standalone binaries
+      - name: Prepare release signing
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          missing=0
+          for name in SIGNING_KEYSTORE_BASE64 SIGNING_KEYSTORE_PASSWORD SIGNING_KEY_ALIAS SIGNING_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing repository secret: $name"
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ]
+          KEYSTORE_PATH="$RUNNER_TEMP/release.keystore"
+          umask 077
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+
+      - name: Build Shizuku APKs (and module assets for android tags)
+        env:
+          SIGNING_KEYSTORE_PATH: ${{ runner.temp }}/release.keystore
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           mkdir -p release-assets
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner 2>/dev/null | sort -V | tail -n 1)"
+          test -n "$APKSIGNER"
           for arch in arm64 arm x86_64; do
-            ./android/build-magisk-zip.sh "$arch" "${{ steps.meta.outputs.version }}" "${{ steps.meta.outputs.version_code }}"
-            cp "dist/host-repl-agent-magisk-${arch}.zip" "release-assets/host-repl-agent-magisk-${arch}-${{ steps.meta.outputs.version }}.zip"
-            unzip -p "dist/host-repl-agent-magisk-${arch}.zip" bin/host-repl-agent > "release-assets/host-repl-agent-linux-${arch}"
-            chmod +x "release-assets/host-repl-agent-linux-${arch}"
+            if [ "${{ steps.meta.outputs.kind }}" != "apk" ]; then
+              ./android/build-magisk-zip.sh "$arch" "${{ steps.meta.outputs.version }}" "${{ steps.meta.outputs.version_code }}"
+              cp "dist/host-repl-agent-magisk-${arch}.zip" "release-assets/host-repl-agent-magisk-${arch}-${{ steps.meta.outputs.version }}.zip"
+              unzip -p "dist/host-repl-agent-magisk-${arch}.zip" bin/host-repl-agent > "release-assets/host-repl-agent-linux-${arch}"
+              chmod +x "release-assets/host-repl-agent-linux-${arch}"
+            fi
             ./android/build-shizuku-apk.sh "$arch" "${{ steps.meta.outputs.version }}" "${{ steps.meta.outputs.version_code }}"
-            cp "dist/host-repl-agent-shizuku-${arch}.apk" "release-assets/host-repl-agent-shizuku-${arch}-${{ steps.meta.outputs.version }}.apk"
+            APK="dist/host-repl-agent-shizuku-${arch}.apk"
+            "$APKSIGNER" verify --print-certs "$APK"
+            cp "$APK" "release-assets/host-repl-agent-shizuku-${arch}-${{ steps.meta.outputs.version }}.apk"
           done
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
           ls -lh release-assets
@@ -93,10 +143,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
+          TITLE="Android Go Agent ${{ steps.meta.outputs.version }}"
+          if [ "${{ steps.meta.outputs.kind }}" = "apk" ]; then
+            TITLE="Host REPL Shizuku APK ${{ steps.meta.outputs.version }}"
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --clobber
           else
             gh release create "$TAG" release-assets/* \
-              --title "Android Go Agent ${{ steps.meta.outputs.version }}" \
+              --title "$TITLE" \
               --generate-notes
           fi
