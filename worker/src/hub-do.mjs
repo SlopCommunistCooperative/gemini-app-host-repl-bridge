@@ -1051,22 +1051,10 @@ export class HubCore {
     return jsonResponse(isBatch ? responses : responses[0], 200, extraHeaders);
   }
 
-  _handleGetMcp(request) {
-    const accept = (request.headers.get("accept") || "").toLowerCase();
-    if (accept && !accept.includes("text/event-stream") && !accept.includes("*/*")) {
-      return textResponse("Not Acceptable: text/event-stream required", 406);
-    }
-    const sessionId = request.headers.get("mcp-session-id");
-    if (sessionId && this.deletedSessions.has(sessionId)) {
-      return textResponse("Session not found", 404);
-    }
-    // Lightweight SSE response (avoids pinning DO in memory indefinitely)
-    const extra = {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-    };
-    if (sessionId) extra["Mcp-Session-Id"] = sessionId;
-    return new Response(": connected\n\n", { status: 200, headers: corsHeaders(extra) });
+  _handleGetMcp() {
+    // Per MCP Streamable HTTP spec, return 405 when no standalone SSE stream is offered.
+    // Returning 200 and closing immediately causes strict clients (e.g. Go MCP SDK) to retry 5x and fail.
+    return textResponse("Method Not Allowed", 405, { Allow: "POST, DELETE, OPTIONS" });
   }
 
   _handleDeleteMcp(request) {
@@ -1122,6 +1110,6 @@ export class HubCore {
     if (request.method === "GET") return this._handleGetMcp(request);
     if (request.method === "DELETE") return this._handleDeleteMcp(request);
 
-    return textResponse("Method Not Allowed", 405, { Allow: "GET, POST, DELETE, OPTIONS" });
+    return textResponse("Method Not Allowed", 405, { Allow: "POST, DELETE, OPTIONS" });
   }
 }
