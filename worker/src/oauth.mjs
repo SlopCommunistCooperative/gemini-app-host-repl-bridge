@@ -147,6 +147,91 @@ export class WorkerOAuthProvider {
     };
   }
 
+  listClients() {
+    this._pruneExpired();
+    const accessCounts = new Map();
+    for (const row of this.sql
+      .exec("SELECT client_id, COUNT(*) AS c FROM oauth_access_tokens GROUP BY client_id")
+      .toArray()) {
+      accessCounts.set(row.client_id, Number(row.c || 0));
+    }
+    const refreshCounts = new Map();
+    for (const row of this.sql
+      .exec("SELECT client_id, COUNT(*) AS c FROM oauth_refresh_tokens GROUP BY client_id")
+      .toArray()) {
+      refreshCounts.set(row.client_id, Number(row.c || 0));
+    }
+    const staticId = this.env.OAUTH_CLIENT_ID || null;
+    const clients = this.sql
+      .exec("SELECT client_id, client_name, redirect_uris, created_at FROM oauth_clients")
+      .toArray()
+      .map((r) => {
+        let redirectUris = [];
+        try {
+          const parsed = JSON.parse(r.redirect_uris || "[]");
+          if (Array.isArray(parsed)) redirectUris = parsed;
+        } catch {
+          redirectUris = [];
+        }
+        const activeAccess = accessCounts.get(r.client_id) || 0;
+        const activeRefresh = refreshCounts.get(r.client_id) || 0;
+        const createdRaw = Number(r.created_at || 0);
+        // Static client stores ms, DCR stores seconds — normalize to ms.
+        const createdAt = createdRaw > 0 && createdRaw < 1e12 ? createdRaw * 1000 : createdRaw || null;
+        return {
+          client_id: r.client_id,
+          client_name: r.client_name || r.client_id,
+          redirect_uris: redirectUris,
+          created_at: createdAt,
+          is_static: Boolean(staticId && r.client_id === staticId),
+          active_access_tokens: activeAccess,
+          active_refresh_tokens: activeRefresh,
+          active_tokens: activeAccess + activeRefresh,
+        };
+      });
+    clients.sort((a, b) => {
+      if (b.active_tokens !== a.active_tokens) return b.active_tokens - a.active_tokens;
+      return Number(b.created_at || 0) - Number(a.created_at || 0);
+    });
+    return clients;
+  }
+
+  revokeClient(clientId) {
+    const id = String(clientId || "").trim();
+    if (!id || !this._getClient(id)) {
+      return { ok: false, status: 404, error: "OAuth client not found." };
+    }
+    this._pruneExpired();
+    const accessRow = this.sql
+      .exec("SELECT COUNT(*) AS c FROM oauth_access_tokens WHERE client_id = ?", id)
+      .toArray()[0];
+    const refreshRow = this.sql
+      .exec("SELECT COUNT(*) AS c FROM oauth_refresh_tokens WHERE client_id = ?", id)
+      .toArray()[0];
+    const revokedAccess = Number(accessRow?.c || 0);
+    const revokedRefresh = Number(refreshRow?.c || 0);
+
+    this.sql.exec("DELETE FROM oauth_access_tokens WHERE client_id = ?", id);
+    this.sql.exec("DELETE FROM oauth_refresh_tokens WHERE client_id = ?", id);
+    this.sql.exec("DELETE FROM oauth_auth_codes WHERE client_id = ?", id);
+
+    const staticId = this.env.OAUTH_CLIENT_ID || null;
+    const removedClient = !(staticId && id === staticId);
+    if (removedClient) {
+      this.sql.exec("DELETE FROM oauth_clients WHERE client_id = ?", id);
+      if (this.registrationClientCount !== null && this.registrationClientCount > 0) {
+        this.registrationClientCount -= 1;
+      }
+    }
+    return {
+      ok: true,
+      client_id: id,
+      removed_client: removedClient,
+      revoked_access_tokens: revokedAccess,
+      revoked_refresh_tokens: revokedRefresh,
+    };
+  }
+
   async validateAccessToken(request) {
     if (!this.enabled) return false;
     const auth = request.headers.get("authorization") || "";

@@ -164,6 +164,7 @@ export class InboundOAuthServer {
   private readonly refreshTokenTtlSec: number;
   private readonly password: string;
   private readonly allowPassword: boolean;
+  private readonly staticClientId: string | null;
   private readonly externalIdp: { enabled: boolean; displayName: string } | null;
   private readonly getBrowserSession?: (c: Context) => {
     authenticated: boolean;
@@ -188,6 +189,7 @@ export class InboundOAuthServer {
     this.getBrowserSession = options.getBrowserSession;
     this.allowPassword =
       options.allowPassword ?? Boolean(options.password?.trim() || !this.externalIdp?.enabled);
+    this.staticClientId = options.staticClient?.clientId ?? null;
 
     if (!this.enabled) {
       this.password = "";
@@ -339,6 +341,86 @@ export class InboundOAuthServer {
       registered_clients: this.clients.size,
       active_access_tokens: activeAccess,
       active_refresh_tokens: activeRefresh,
+    };
+  }
+
+  listClients() {
+    const now = Date.now();
+    const accessCounts = new Map<string, number>();
+    const refreshCounts = new Map<string, number>();
+    for (const [k, v] of this.accessTokens.entries()) {
+      if (v.expires_at <= now) {
+        this.accessTokens.delete(k);
+        continue;
+      }
+      accessCounts.set(v.client_id, (accessCounts.get(v.client_id) ?? 0) + 1);
+    }
+    for (const [k, v] of this.refreshTokens.entries()) {
+      if (v.expires_at <= now) {
+        this.refreshTokens.delete(k);
+        continue;
+      }
+      refreshCounts.set(v.client_id, (refreshCounts.get(v.client_id) ?? 0) + 1);
+    }
+
+    const clients = Array.from(this.clients.values()).map((c) => {
+      const activeAccess = accessCounts.get(c.client_id) ?? 0;
+      const activeRefresh = refreshCounts.get(c.client_id) ?? 0;
+      return {
+        client_id: c.client_id,
+        client_name: c.client_name || c.client_id,
+        redirect_uris: Array.isArray(c.redirect_uris) ? c.redirect_uris : [],
+        created_at: c.created_at ?? null,
+        is_static: this.staticClientId !== null && c.client_id === this.staticClientId,
+        active_access_tokens: activeAccess,
+        active_refresh_tokens: activeRefresh,
+        active_tokens: activeAccess + activeRefresh,
+      };
+    });
+
+    clients.sort((a, b) => {
+      if (b.active_tokens !== a.active_tokens) return b.active_tokens - a.active_tokens;
+      return Number(b.created_at || 0) - Number(a.created_at || 0);
+    });
+    return clients;
+  }
+
+  revokeClient(clientId: string) {
+    const id = String(clientId || "").trim();
+    if (!id || !this.clients.has(id)) {
+      return { ok: false as const, status: 404, error: "OAuth client not found." };
+    }
+    let revokedAccess = 0;
+    let revokedRefresh = 0;
+    for (const [k, v] of this.accessTokens.entries()) {
+      if (v.client_id === id) {
+        this.accessTokens.delete(k);
+        revokedAccess++;
+      }
+    }
+    for (const [k, v] of this.refreshTokens.entries()) {
+      if (v.client_id === id) {
+        this.refreshTokens.delete(k);
+        revokedRefresh++;
+      }
+    }
+    for (const [k, v] of this.authCodes.entries()) {
+      if (v.client_id === id) {
+        this.authCodes.delete(k);
+      }
+    }
+    const isStatic = this.staticClientId !== null && id === this.staticClientId;
+    const removedClient = !isStatic;
+    if (removedClient) {
+      this.clients.delete(id);
+    }
+    this.saveState();
+    return {
+      ok: true as const,
+      client_id: id,
+      removed_client: removedClient,
+      revoked_access_tokens: revokedAccess,
+      revoked_refresh_tokens: revokedRefresh,
     };
   }
 

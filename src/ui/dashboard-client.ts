@@ -1199,6 +1199,102 @@ export const DASHBOARD_CLIENT = String.raw`
   addEventListener("hashchange", function () { filter = readHash(); $("q").value = filter.q; render(); if (filter.machine) load(); });
 
   var menu = $("menu");
+  var oauthLoading = false;
+  function redirectHost(uris) {
+    if (!Array.isArray(uris) || !uris.length) return "";
+    try { return new URL(uris[0]).host; } catch (e) { return String(uris[0]); }
+  }
+  function renderOAuthApps(clients, errMsg) {
+    var box = $("oauth-apps");
+    var list = $("oauth-apps-list");
+    var note = $("oauth-apps-note");
+    if (!box || !list || !note) return;
+    var oauth = (data && data.hub && data.hub.oauth) || {};
+    if (oauth.enabled === false) { box.hidden = true; return; }
+    box.hidden = false;
+    list.textContent = "";
+    if (errMsg) {
+      note.hidden = false;
+      setText(note, errMsg);
+      return;
+    }
+    if (!clients) {
+      note.hidden = false;
+      setText(note, t("oauth_apps_loading"));
+      return;
+    }
+    if (!clients.length) {
+      note.hidden = false;
+      setText(note, t("oauth_apps_empty"));
+      return;
+    }
+    note.hidden = true;
+    clients.forEach(function (c) {
+      var li = el("li", "oauth-app");
+      var info = el("div", "oauth-app-info");
+      var name = c.client_name || c.client_id;
+      var nameEl = el("span", "oauth-app-name");
+      setText(nameEl, name);
+      nameEl.title = name;
+      var parts = [];
+      var host = redirectHost(c.redirect_uris);
+      if (host) parts.push(host);
+      if (c.is_static) parts.push(t("oauth_app_static"));
+      parts.push(c.active_tokens > 0 ? t("oauth_app_tokens", { count: c.active_tokens }) : t("oauth_app_expired"));
+      var metaEl = el("span", "oauth-app-meta");
+      setText(metaEl, parts.join(" · "));
+      metaEl.title = (c.redirect_uris || []).join(", ");
+      add(info, nameEl, metaEl);
+      var btn = el("button", "btn");
+      btn.type = "button";
+      setText(btn, t("oauth_app_revoke"));
+      btn.addEventListener("click", function () {
+        if (!window.confirm(t("oauth_app_revoke_confirm", { name: name }))) return;
+        btn.disabled = true;
+        setText(btn, t("oauth_app_revoking"));
+        fetch("/api/oauth/clients/" + encodeURIComponent(c.client_id), { method: "DELETE" })
+          .then(function (r) {
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            return r.json();
+          })
+          .then(function () {
+            say(t("oauth_app_revoked", { name: name }));
+            loadOAuthApps();
+            load();
+          })
+          .catch(function () {
+            btn.disabled = false;
+            setText(btn, t("oauth_app_revoke"));
+            note.hidden = false;
+            setText(note, t("oauth_apps_error"));
+          });
+      });
+      add(li, info, btn);
+      list.appendChild(li);
+    });
+  }
+  function loadOAuthApps() {
+    var oauth = (data && data.hub && data.hub.oauth) || {};
+    if (oauth.enabled === false) { $("oauth-apps").hidden = true; return; }
+    if (oauthLoading) return;
+    oauthLoading = true;
+    renderOAuthApps(null, null);
+    fetch("/api/oauth/clients", { cache: "no-store" })
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
+      .then(function (body) {
+        oauthLoading = false;
+        if (body && body.enabled === false) { $("oauth-apps").hidden = true; return; }
+        renderOAuthApps((body && body.clients) || [], null);
+      })
+      .catch(function () {
+        oauthLoading = false;
+        renderOAuthApps(null, t("oauth_apps_error"));
+      });
+  }
+  menu.addEventListener("toggle", function () { if (menu.open) loadOAuthApps(); });
   document.addEventListener("click", function (e) { if (menu.open && !menu.contains(e.target)) menu.open = false; });
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && menu.open) { menu.open = false; menu.querySelector("summary").focus(); }

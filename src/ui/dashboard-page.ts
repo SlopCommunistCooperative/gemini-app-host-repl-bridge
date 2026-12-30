@@ -38,6 +38,13 @@ export function renderDashboardPage({
       <summary class="btn onwall">${t("hub_about")}${CHEVRON}</summary>
       <div class="menu-body">
         <dl class="facts" id="hub"></dl>
+        <div class="oauth-apps" id="oauth-apps" hidden>
+          <div class="oauth-apps-head">
+            <h3>${t("oauth_apps_title")}</h3>
+          </div>
+          <p class="oauth-apps-note" id="oauth-apps-note" hidden></p>
+          <ul class="oauth-apps-list" id="oauth-apps-list"></ul>
+        </div>
         <div class="menu-acts">
           ${languageButton(lang, "btn", "/")}
           <form method="post" action="/logout"><button class="btn">${t("sign_out")}</button></form>
