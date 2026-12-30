@@ -96,6 +96,11 @@ export class HubCore {
         remove: (id) => this.removeNode(id),
         setDefault: (id) => this.setDefaultNode(id),
       },
+      oauthAdmin: {
+        isEnabled: () => this.oauth.enabled,
+        listClients: () => this.oauth.listClients(),
+        revokeClient: (id) => this.oauth.revokeClient(id),
+      },
       getFleetData: (node) => {
         const listed = this.listNodes({ includePending: true });
         const lastUsed = this._getLastUsed();

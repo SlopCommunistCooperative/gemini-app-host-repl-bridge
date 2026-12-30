@@ -1283,4 +1283,62 @@ describe("Cloudflare Worker Hub (HubCore)", () => {
     expect(idFromName).toHaveBeenCalledWith("main");
     expect(stubFetch).toHaveBeenCalledTimes(1);
   });
+
+  it("lists and revokes OAuth clients via /api/oauth/clients", async () => {
+    const ctx = createMockCtx();
+    const hub = new HubCore(ctx, { HOST_REPL_TOKEN: "admin-secret" });
+    const regResp = await hub.fetch(
+      new Request("https://hub.example/oauth/register", {
+        method: "POST",
+        body: JSON.stringify({
+          client_name: "Antigravity Test",
+          redirect_uris: ["https://antigravity.google/oauth-callback"],
+        }),
+      }),
+    );
+    expect(regResp.status).toBe(201);
+    const reg = (await regResp.json()) as { client_id: string };
+
+    // Unauthorized request rejected
+    expect((await hub.fetch(new Request("https://hub.example/api/oauth/clients"))).status).toBe(
+      401,
+    );
+
+    const authHeaders = { Authorization: "Bearer admin-secret" };
+    const listResp = await hub.fetch(
+      new Request("https://hub.example/api/oauth/clients", { headers: authHeaders }),
+    );
+    expect(listResp.status).toBe(200);
+    const listBody = (await listResp.json()) as {
+      ok: boolean;
+      enabled: boolean;
+      clients: Array<{ client_id: string; client_name: string; active_tokens: number }>;
+    };
+    expect(listBody.ok).toBe(true);
+    expect(listBody.enabled).toBe(true);
+    expect(
+      listBody.clients.some(
+        (c) => c.client_id === reg.client_id && c.client_name === "Antigravity Test",
+      ),
+    ).toBe(true);
+
+    const delResp = await hub.fetch(
+      new Request(`https://hub.example/api/oauth/clients/${encodeURIComponent(reg.client_id)}`, {
+        method: "DELETE",
+        headers: authHeaders,
+      }),
+    );
+    expect(delResp.status).toBe(200);
+    const delBody = (await delResp.json()) as { ok: boolean; removed_client: boolean };
+    expect(delBody.ok).toBe(true);
+    expect(delBody.removed_client).toBe(true);
+
+    const missingResp = await hub.fetch(
+      new Request(`https://hub.example/api/oauth/clients/${encodeURIComponent(reg.client_id)}`, {
+        method: "DELETE",
+        headers: authHeaders,
+      }),
+    );
+    expect(missingResp.status).toBe(404);
+  });
 });

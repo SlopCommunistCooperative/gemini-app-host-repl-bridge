@@ -40,6 +40,7 @@ export class WorkerDashboardUI {
     getFleetData,
     externalIdp = null,
     nodeAdmin = null,
+    oauthAdmin = null,
   }) {
     this.sql = sql;
     this.env = env;
@@ -47,6 +48,7 @@ export class WorkerDashboardUI {
     this.getFleetData = getFleetData;
     this.externalIdp = externalIdp;
     this.nodeAdmin = nodeAdmin;
+    this.oauthAdmin = oauthAdmin;
     this.oauthEnabled = env.OAUTH_ENABLED !== "0";
     this.password = env.OAUTH_PASSWORD
       ? String(env.OAUTH_PASSWORD)
@@ -274,6 +276,35 @@ export class WorkerDashboardUI {
     if (pathname === "/api/nodes" || pathname.startsWith("/api/nodes/")) {
       const adminResp = await this._handleNodeAdmin(request, url);
       if (adminResp) return adminResp;
+    }
+
+    if (pathname === "/api/oauth/clients" && request.method === "GET") {
+      const denied = await this._authorizeAdminApi(request, url);
+      if (denied) return denied;
+      if (!this.oauthAdmin || !this.oauthAdmin.isEnabled()) {
+        return jsonResponse({ ok: true, enabled: false, clients: [] }, 200, NO_STORE);
+      }
+      return jsonResponse(
+        { ok: true, enabled: true, clients: this.oauthAdmin.listClients() },
+        200,
+        NO_STORE
+      );
+    }
+
+    const oauthMatch = pathname.match(/^\/api\/oauth\/clients\/([^/]+)$/);
+    if (oauthMatch && request.method === "DELETE") {
+      const denied = await this._authorizeAdminApi(request, url, { mutating: true });
+      if (denied) return denied;
+      if (!this.oauthAdmin || !this.oauthAdmin.isEnabled()) {
+        return jsonResponse({ ok: false, error: "OAuth is not enabled." }, 404, NO_STORE);
+      }
+      let clientId;
+      try {
+        clientId = decodeURIComponent(oauthMatch[1]);
+      } catch {
+        return jsonResponse({ ok: false, error: "Invalid client ID." }, 400, NO_STORE);
+      }
+      return adminJson(this.oauthAdmin.revokeClient(clientId));
     }
 
     if (pathname === "/" && request.method === "GET") {

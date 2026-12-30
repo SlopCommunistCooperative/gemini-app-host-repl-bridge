@@ -366,6 +366,16 @@ const DASHBOARD = `
   padding: 1.25rem; border-radius: 1rem; background: var(--desk); box-shadow: 0 1px 2px var(--shadow), 0 12px 32px var(--shadow);
 }
 .menu-acts { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1.25rem; }
+.oauth-apps { margin-top: 1rem; padding-top: .875rem; border-top: 1px solid var(--line); }
+.oauth-apps-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: .5rem; }
+.oauth-apps-head h3 { margin: 0; font-size: .8125rem; font-weight: 600; color: var(--ink-2); }
+.oauth-apps-list { list-style: none; margin: 0; padding: 0; max-height: 14rem; overflow-y: auto; display: flex; flex-direction: column; gap: .5rem; }
+.oauth-app { display: flex; align-items: flex-start; justify-content: space-between; gap: .5rem; padding: .5rem .625rem; border-radius: .625rem; background: var(--wall-soft, rgba(127, 127, 127, .08)); }
+.oauth-app-info { min-width: 0; flex: 1; }
+.oauth-app-name { display: block; font-size: .8125rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oauth-app-meta { display: block; font-size: .72rem; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: .125rem; }
+.oauth-app .btn { padding: .25rem .55rem; font-size: .72rem; flex-shrink: 0; }
+.oauth-apps-note { margin: 0; font-size: .78rem; color: var(--ink-2); }
 
 
 .pinned { padding-block: 1.5rem 1.25rem; border-bottom: 1px solid var(--line); }

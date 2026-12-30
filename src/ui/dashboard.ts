@@ -549,6 +549,33 @@ export class FleetDashboardUI {
       return sendAdminResult(c, this.nodeRegistry.removeNode(c.req.param("id")));
     });
 
+    app.get("/api/oauth/clients", (c) => {
+      const denied = authorizeAdminApi(c, false);
+      if (denied) return denied;
+      if (!this.oauthProvider?.enabled) {
+        return c.json({ ok: true, enabled: false, clients: [] }, 200, noStore);
+      }
+      return c.json(
+        { ok: true, enabled: true, clients: this.oauthProvider.listClients() },
+        200,
+        noStore,
+      );
+    });
+
+    app.delete("/api/oauth/clients/:id", (c) => {
+      const denied = authorizeAdminApi(c, true);
+      if (denied) return denied;
+      if (!this.oauthProvider?.enabled) {
+        return c.json({ ok: false, error: "OAuth is not enabled." }, 404, noStore);
+      }
+      const result = this.oauthProvider.revokeClient(c.req.param("id"));
+      if (!result.ok) {
+        const { status = 400, ...body } = result;
+        return c.json(body, status as 400 | 404, noStore);
+      }
+      return c.json(result, 200, noStore);
+    });
+
     return app;
   }
 }
