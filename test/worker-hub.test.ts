@@ -1300,9 +1300,9 @@ describe("Cloudflare Worker Hub (HubCore)", () => {
     const reg = (await regResp.json()) as { client_id: string };
 
     // Unauthorized request rejected
-    expect(
-      (await hub.fetch(new Request("https://hub.example/api/oauth/clients"))).status,
-    ).toBe(401);
+    expect((await hub.fetch(new Request("https://hub.example/api/oauth/clients"))).status).toBe(
+      401,
+    );
 
     const authHeaders = { Authorization: "Bearer admin-secret" };
     const listResp = await hub.fetch(
@@ -1316,7 +1316,11 @@ describe("Cloudflare Worker Hub (HubCore)", () => {
     };
     expect(listBody.ok).toBe(true);
     expect(listBody.enabled).toBe(true);
-    expect(listBody.clients.some((c) => c.client_id === reg.client_id && c.client_name === "Antigravity Test")).toBe(true);
+    expect(
+      listBody.clients.some(
+        (c) => c.client_id === reg.client_id && c.client_name === "Antigravity Test",
+      ),
+    ).toBe(true);
 
     const delResp = await hub.fetch(
       new Request(`https://hub.example/api/oauth/clients/${encodeURIComponent(reg.client_id)}`, {
