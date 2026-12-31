@@ -46,4 +46,15 @@
     <string name="shizuku_ready_unauthorized">Shizuku %1$d，未授权</string>
     <string name="shizuku_role_shell">shell uid %1$d</string>
     <string name="shizuku_role_root">root</string>
+    <string name="action_pair_hub">授权并自动配置节点</string>
+    <string name="pairing_authorizing">正在打开浏览器进行 Hub 授权…</string>
+    <string name="pairing_dialog_title">选择节点</string>
+    <string name="pairing_new_node_label">新节点 ID</string>
+    <string name="pairing_create_button">注册为新节点</string>
+    <string name="pairing_existing_header">或重新绑定已有动态节点</string>
+    <string name="pairing_node_static">静态（需在 Hub 修改）</string>
+    <string name="pairing_node_rotate">轮换绑定</string>
+    <string name="pairing_cancel">取消</string>
+    <string name="pairing_success">已完成配对：%1$s</string>
+    <string name="pairing_error_generic">配对失败：%1$s</string>
 </resources>

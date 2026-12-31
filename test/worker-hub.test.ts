@@ -1341,4 +1341,42 @@ describe("Cloudflare Worker Hub (HubCore)", () => {
     );
     expect(missingResp.status).toBe(404);
   });
+
+  it("creates an active dynamic node via POST /api/nodes", async () => {
+    const ctx = createMockCtx();
+    const hub = new HubCore(ctx, { HOST_REPL_TOKEN: "admin-secret" });
+    const reqInit = {
+      method: "POST",
+      body: JSON.stringify({
+        node_id: "mi18-test",
+        description: "Xiaomi 18",
+        tags: ["android", "arm64"],
+      }),
+    };
+
+    expect((await hub.fetch(new Request("https://hub.example/api/nodes", reqInit))).status).toBe(
+      401,
+    );
+
+    const authHeaders = { Authorization: "Bearer admin-secret" };
+    const createResp = await hub.fetch(
+      new Request("https://hub.example/api/nodes", { ...reqInit, headers: authHeaders }),
+    );
+    expect(createResp.status).toBe(201);
+    const created = (await createResp.json()) as {
+      ok: boolean;
+      node_id: string;
+      node_token: string;
+      status: string;
+    };
+    expect(created.ok).toBe(true);
+    expect(created.node_id).toBe("mi18-test");
+    expect(created.status).toBe("active");
+    expect(created.node_token.startsWith("nt_")).toBe(true);
+
+    const dupResp = await hub.fetch(
+      new Request("https://hub.example/api/nodes", { ...reqInit, headers: authHeaders }),
+    );
+    expect(dupResp.status).toBe(409);
+  });
 });

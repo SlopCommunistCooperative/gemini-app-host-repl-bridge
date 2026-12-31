@@ -513,6 +513,26 @@ export class FleetDashboardUI {
       );
     });
 
+    app.post("/api/nodes", async (c) => {
+      const denied = authorizeAdminApi(c, true);
+      if (denied) return denied;
+      if (!this.nodeRegistry?.enabled) {
+        return c.json({ ok: false, error: "Hub mode is not enabled." }, 404, noStore);
+      }
+      let body: unknown;
+      try {
+        body = await c.req.json();
+      } catch {
+        return c.json({ ok: false, error: "Invalid JSON body." }, 400, noStore);
+      }
+      const result = this.nodeRegistry.createDynamicNode(body);
+      if (!result.ok) {
+        const { status = 400, ...rest } = result;
+        return c.json(rest, status as 400 | 401 | 403 | 404 | 409 | 429, noStore);
+      }
+      return c.json(result, 201, noStore);
+    });
+
     app.post("/api/nodes/:id/approve", (c) => {
       const denied = authorizeAdminApi(c, true);
       if (denied) return denied;

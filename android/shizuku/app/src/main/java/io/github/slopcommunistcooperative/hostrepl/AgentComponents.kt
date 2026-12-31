@@ -43,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedSecureTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -210,6 +211,8 @@ internal fun ConfigCard(
     runEnabled: Boolean,
     onStartClick: () -> Unit,
     onStopClick: () -> Unit,
+    pairingBusy: Boolean = false,
+    onPairClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Card(
@@ -242,6 +245,20 @@ internal fun ConfigCard(
                     imeAction = ImeAction.Next,
                 ),
             )
+            if (onPairClick != null) {
+                OutlinedButton(
+                    onClick = onPairClick,
+                    enabled = !pairingBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (pairingBusy) R.string.pairing_authorizing else R.string.action_pair_hub,
+                        ),
+                    )
+                }
+            }
             OutlinedSecureTextField(
                 state = nodeTokenState,
                 modifier = Modifier.fillMaxWidth(),
