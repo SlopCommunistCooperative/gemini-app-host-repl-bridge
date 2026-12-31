@@ -91,6 +91,7 @@ export class HubCore {
       isBearerAuthorized: (req) => this.isAuthorized(req),
       nodeAdmin: {
         list: () => this.adminListNodes(),
+        create: (payload) => this.adminCreateNode(payload),
         approve: (id) => this.approveNode(id),
         rotateToken: (id) => this.rotateNodeToken(id),
         remove: (id) => this.removeNode(id),
@@ -582,6 +583,65 @@ export class HubCore {
       node_id: nodeId,
       status: "active",
       default_node: this.defaultNodeId,
+    };
+  }
+
+  async adminCreateNode(payload) {
+    const validated = validateEnrollRequest(payload);
+    if (!validated.ok) {
+      return { ok: false, status: validated.status, error: validated.error };
+    }
+    const { nodeId, description, tags, capabilities, info } = validated.value;
+    if (this.nodes.has(nodeId)) {
+      return { ok: false, status: 409, error: `Node '${nodeId}' is already registered.` };
+    }
+    if (this.dynamicNodes.size >= this.maxDynamicNodes) {
+      return {
+        ok: false,
+        status: 429,
+        error: `Dynamic node limit reached (${this.maxDynamicNodes}).`,
+      };
+    }
+    const nodeToken = `nt_${randomUrlSafe(32)}`;
+    const tokenHash = await sha256Hex(nodeToken);
+    if (this.nodes.has(nodeId)) {
+      return { ok: false, status: 409, error: `Node '${nodeId}' is already registered.` };
+    }
+    if (this.dynamicNodes.size >= this.maxDynamicNodes) {
+      return {
+        ok: false,
+        status: 429,
+        error: `Dynamic node limit reached (${this.maxDynamicNodes}).`,
+      };
+    }
+    const now = Date.now();
+    this.sql.exec(
+      `INSERT INTO registered_nodes
+        (id, type, status, token_hash, description, tags_json, capabilities_json, created_at, updated_at)
+       VALUES (?, 'agent', 'active', ?, ?, ?, ?, ?, ?)`,
+      nodeId,
+      tokenHash,
+      description,
+      JSON.stringify(tags),
+      JSON.stringify(capabilities),
+      now,
+      now
+    );
+    this._saveCachedNodeInfo(nodeId, info);
+    this._refreshDynamicNodes();
+    this.writeAudit({
+      event: "node_registered",
+      node: nodeId,
+      status: "active",
+      source: "admin",
+      platform: info.platform || null,
+      hostname: info.hostname || null,
+    });
+    return {
+      ok: true,
+      node_id: nodeId,
+      node_token: nodeToken,
+      status: "active",
     };
   }
 

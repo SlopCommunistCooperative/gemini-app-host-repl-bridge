@@ -482,6 +482,59 @@ export class NodeRegistry {
     };
   }
 
+  createDynamicNode(payload: unknown): AdminActionResult {
+    if (!this.dynamicStore) {
+      return { ok: false, status: 403, error: "Dynamic node management is not enabled." };
+    }
+    const validated = validateEnrollRequest(payload);
+    if (!validated.ok) {
+      return { ok: false, status: validated.status, error: validated.error };
+    }
+    const { nodeId, description, tags, capabilities, info } = validated.value;
+    if (this.nodes.has(nodeId)) {
+      return { ok: false, status: 409, error: `Node '${nodeId}' is already registered.` };
+    }
+    if (this.dynamicNodes.size >= this.maxDynamicNodes) {
+      return {
+        ok: false,
+        status: 429,
+        error: `Dynamic node limit reached (${this.maxDynamicNodes}).`,
+      };
+    }
+    const now = Date.now();
+    const nodeToken = generateNodeToken();
+    this.dynamicNodes.set(nodeId, {
+      id: nodeId,
+      type: "agent",
+      status: "active",
+      token_hash: sha256Hex(nodeToken),
+      description,
+      tags,
+      capabilities,
+      created_at: now,
+      updated_at: now,
+    });
+    if (info && Object.keys(info).length > 0) {
+      this.lastAgentInfo.set(nodeId, info as AgentMetadata);
+    }
+    this.rebuildMergedNodes();
+    this.persistDynamicState();
+    this.auditLogger?.write({
+      event: "node_registered",
+      node: nodeId,
+      status: "active",
+      source: "admin",
+      platform: info.platform || null,
+      hostname: info.hostname || null,
+    });
+    return {
+      ok: true,
+      node_id: nodeId,
+      node_token: nodeToken,
+      status: "active",
+    };
+  }
+
   approveNode(nodeId: string): AdminActionResult {
     if (!this.dynamicStore) {
       return { ok: false, status: 403, error: "Dynamic node management is not enabled." };

@@ -3,7 +3,15 @@ package io.github.slopcommunistcooperative.hostrepl
 import android.Manifest
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -68,6 +76,7 @@ fun AgentRoute(viewModel: AgentViewModel = viewModel()) {
     val context = LocalContext.current
     val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
     val shizuku by viewModel.shizuku.collectAsStateWithLifecycle()
+    val pairingState by viewModel.pairingState.collectAsStateWithLifecycle()
 
     val initialConfig = remember(context) { AgentConfigStore.load(context) }
     var hubUrl by rememberSaveable { mutableStateOf(initialConfig.hubUrl) }
@@ -135,6 +144,57 @@ fun AgentRoute(viewModel: AgentViewModel = viewModel()) {
     }
 
     BackHandler(enabled = showOutput) { showOutput = false }
+
+    val selecting = pairingState as? AgentViewModel.PairingState.SelectingNode
+    if (selecting != null) {
+        NodePairingDialog(
+            session = selecting.session,
+            defaultNodeId = remember(selecting.session.hubUrl) {
+                nodeId.trim().ifBlank { OAuthPairingClient.defaultNodeId() }
+            },
+            onCreateNode = { newId ->
+                viewModel.createPairedNode(
+                    nodeId = newId,
+                    onSuccess = { res ->
+                        hubUrl = res.hubUrl
+                        nodeId = res.nodeId
+                        nodeTokenState.edit { replace(0, length, res.nodeToken) }
+                        hubUrlError = false
+                        nodeTokenError = false
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                context.getString(R.string.pairing_success, res.nodeId),
+                            )
+                        }
+                    },
+                    onError = { msg ->
+                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                    },
+                )
+            },
+            onBindExisting = { existingId ->
+                viewModel.bindExistingNode(
+                    nodeId = existingId,
+                    onSuccess = { res ->
+                        hubUrl = res.hubUrl
+                        nodeId = res.nodeId
+                        nodeTokenState.edit { replace(0, length, res.nodeToken) }
+                        hubUrlError = false
+                        nodeTokenError = false
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                context.getString(R.string.pairing_success, res.nodeId),
+                            )
+                        }
+                    },
+                    onError = { msg ->
+                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                    },
+                )
+            },
+            onDismiss = { viewModel.cancelPairing() },
+        )
+    }
 
     AnimatedContent(
         targetState = showOutput,
@@ -209,6 +269,24 @@ fun AgentRoute(viewModel: AgentViewModel = viewModel()) {
             },
                 onStopClick = { viewModel.stopAgent() },
                 onShowOutputClick = { showOutput = true },
+                pairingBusy = pairingState != AgentViewModel.PairingState.Idle,
+                onPairClick = {
+                    val trimmed = hubUrl.trim()
+                    if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+                        hubUrlError = true
+                    } else {
+                        viewModel.beginOAuthPairing(
+                            rawHubUrl = trimmed,
+                            openBrowser = { authUrl ->
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(authUrl))
+                                context.startActivity(intent)
+                            },
+                            onError = { message ->
+                                scope.launch { snackbarHostState.showSnackbar(message) }
+                            },
+                        )
+                    }
+                },
             )
         }
     }
@@ -237,6 +315,8 @@ fun AgentScreen(
     onStartClick: () -> Unit,
     onStopClick: () -> Unit,
     onShowOutputClick: () -> Unit,
+    pairingBusy: Boolean = false,
+    onPairClick: (() -> Unit)? = null,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val expanded = maxWidth >= 840.dp
@@ -308,6 +388,8 @@ fun AgentScreen(
                             runEnabled = snapshot.state != AgentState.STOPPED,
                             onStartClick = onStartClick,
                             onStopClick = onStopClick,
+                            pairingBusy = pairingBusy,
+                            onPairClick = onPairClick,
                         )
                     }
                     OutputPane(
@@ -357,6 +439,8 @@ fun AgentScreen(
                             runEnabled = snapshot.state != AgentState.STOPPED,
                             onStartClick = onStartClick,
                             onStopClick = onStopClick,
+                            pairingBusy = pairingBusy,
+                            onPairClick = onPairClick,
                         )
                     }
                 }
@@ -409,4 +493,88 @@ private fun AgentScreenPreview() {
             onShowOutputClick = {},
         )
     }
+}
+
+@Composable
+private fun NodePairingDialog(
+    session: OAuthPairingSession,
+    defaultNodeId: String,
+    onCreateNode: (String) -> Unit,
+    onBindExisting: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var newNodeId by rememberSaveable { mutableStateOf(defaultNodeId) }
+    val existingNodes = session.nodes
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.pairing_dialog_title)) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OutlinedTextField(
+                    value = newNodeId,
+                    onValueChange = { newNodeId = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.pairing_new_node_label)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                )
+                androidx.compose.material3.Button(
+                    onClick = { onCreateNode(newNodeId.trim()) },
+                    enabled = newNodeId.trim().isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.pairing_create_button))
+                }
+                if (existingNodes.isNotEmpty()) {
+                    HorizontalDivider()
+                    Text(
+                        text = stringResource(R.string.pairing_existing_header),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    existingNodes.forEach { node ->
+                        val isStatic = node.source == "static"
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = node.id,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                if (isStatic) {
+                                    Text(
+                                        text = stringResource(R.string.pairing_node_static),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            TextButton(
+                                onClick = { onBindExisting(node.id) },
+                                enabled = !isStatic,
+                            ) {
+                                Text(stringResource(R.string.pairing_node_rotate))
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.pairing_cancel))
+            }
+        },
+    )
 }

@@ -46,4 +46,15 @@
     <string name="shizuku_ready_unauthorized">Shizuku %1$d, not authorized</string>
     <string name="shizuku_role_shell">shell uid %1$d</string>
     <string name="shizuku_role_root">root</string>
+    <string name="action_pair_hub">Authorize &amp; auto-fill from Hub</string>
+    <string name="pairing_authorizing">Opening browser for Hub authorization…</string>
+    <string name="pairing_dialog_title">Choose node</string>
+    <string name="pairing_new_node_label">New node ID</string>
+    <string name="pairing_create_button">Create new node</string>
+    <string name="pairing_existing_header">Or re-bind an existing dynamic node</string>
+    <string name="pairing_node_static">Static (edit on Hub)</string>
+    <string name="pairing_node_rotate">Rotate</string>
+    <string name="pairing_cancel">Cancel</string>
+    <string name="pairing_success">Paired as %1$s</string>
+    <string name="pairing_error_generic">Pairing failed: %1$s</string>
 </resources>

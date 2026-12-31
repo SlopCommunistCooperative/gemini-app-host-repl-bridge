@@ -150,6 +150,23 @@ export class WorkerDashboardUI {
       return jsonResponse(this.nodeAdmin.list(), 200, NO_STORE);
     }
 
+    if (pathname === "/api/nodes" && request.method === "POST") {
+      const denied = await this._authorizeAdminApi(request, url, { mutating: true });
+      if (denied) return denied;
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ ok: false, error: "Invalid JSON body." }, 400, NO_STORE);
+      }
+      const result = await this.nodeAdmin.create(body);
+      if (!result.ok) {
+        const { status = 400, ...rest } = result;
+        return jsonResponse(rest, status, NO_STORE);
+      }
+      return jsonResponse(result, 201, NO_STORE);
+    }
+
     const match = pathname.match(/^\/api\/nodes\/([^/]+)(?:\/(approve|rotate-token|default))?$/);
     if (!match) return null;
 
