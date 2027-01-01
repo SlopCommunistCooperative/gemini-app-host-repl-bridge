@@ -362,20 +362,29 @@ const DASHBOARD = `
 .menu > summary::-webkit-details-marker { display: none; }
 .menu[open] > summary { background: var(--wall-press); }
 .menu-body {
-  position: absolute; z-index: 5; inset-inline-end: 0; top: calc(100% + .5rem); width: min(21rem, calc(100vw - 2 * var(--gutter)));
+  position: absolute; z-index: 5; inset-inline-end: 0; top: calc(100% + .5rem); width: min(26rem, calc(100vw - 2 * var(--gutter)));
   padding: 1.25rem; border-radius: 1rem; background: var(--desk); box-shadow: 0 1px 2px var(--shadow), 0 12px 32px var(--shadow);
 }
 .menu-acts { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1.25rem; }
 .oauth-apps { margin-top: 1rem; padding-top: .875rem; border-top: 1px solid var(--line); }
-.oauth-apps-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: .5rem; }
+.oauth-apps-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .5rem; }
 .oauth-apps-head h3 { margin: 0; font-size: .8125rem; font-weight: 600; color: var(--ink-2); }
-.oauth-apps-list { list-style: none; margin: 0; padding: 0; max-height: 14rem; overflow-y: auto; display: flex; flex-direction: column; gap: .5rem; }
-.oauth-app { display: flex; align-items: flex-start; justify-content: space-between; gap: .5rem; padding: .5rem .625rem; border-radius: .625rem; background: var(--wall-soft, rgba(127, 127, 127, .08)); }
-.oauth-app-info { min-width: 0; flex: 1; }
-.oauth-app-name { display: block; font-size: .8125rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.oauth-app-meta { display: block; font-size: .72rem; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: .125rem; }
-.oauth-app .btn { padding: .25rem .55rem; font-size: .72rem; flex-shrink: 0; }
-.oauth-apps-note { margin: 0; font-size: .78rem; color: var(--ink-2); }
+.oauth-cleanup-btn { min-height: 0; padding: .2rem .55rem; font-size: .72rem; border-radius: .75rem; background: var(--warn-soft); color: var(--warn); flex-shrink: 0; }
+.oauth-apps-list { list-style: none; margin: 0; padding: 0; max-height: 18rem; overflow-y: auto; display: flex; flex-direction: column; gap: .5rem; }
+.oauth-app { display: flex; flex-direction: column; gap: .375rem; padding: .55rem .625rem; border-radius: .625rem; background: var(--wall-soft, rgba(127, 127, 127, .08)); }
+.oauth-app-info { min-width: 0; }
+.oauth-app-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem .45rem; min-width: 0; }
+.oauth-app-name { font-size: .8125rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.oauth-app-orig { font-size: .7rem; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.oauth-app-id { padding: .05rem .35rem; border: 0; border-radius: .35rem; background: var(--field); color: var(--ink-2); font: 500 .68rem/1.3 var(--mono); cursor: pointer; flex-shrink: 0; }
+.oauth-app-id:hover { background: var(--field-press); color: var(--ink); }
+.oauth-app-meta, .oauth-app-dates { display: block; font-size: .72rem; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: .125rem; font-variant-numeric: tabular-nums; }
+.oauth-app-acts { display: flex; flex-wrap: wrap; gap: .375rem; align-items: center; }
+.oauth-app-acts .btn { min-height: 0; padding: .22rem .55rem; font-size: .72rem; flex-shrink: 0; }
+.oauth-app-acts .btn.danger { background: var(--warn-soft); color: var(--warn); }
+.oauth-app-edit { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; margin-top: .25rem; }
+.oauth-alias-input { flex: 1 1 8rem; min-width: 0; min-height: 0; padding: .25rem .55rem; font-size: .75rem; border-radius: .5rem; }
+.oauth-apps-note { margin: 0 0 .375rem; font-size: .78rem; color: var(--ink-2); }
 
 
 .pinned { padding-block: 1.5rem 1.25rem; border-bottom: 1px solid var(--line); }
@@ -459,6 +468,7 @@ select.pill { max-width: 12rem; border-inline-end: .75rem solid transparent; cur
 .rec .where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rec .took { text-align: end; }
 .rec .cmd { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec .rec-caller { display: block; margin-top: .125rem; color: var(--ink-2); font-size: .78rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rec .why { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: .1875rem; color: var(--warn); font-size: var(--t-sm); }
 .rec[open] .cmd { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 .rec[open] .why { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }

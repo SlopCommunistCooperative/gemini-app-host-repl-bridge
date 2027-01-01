@@ -1,9 +1,20 @@
 import fs from "node:fs";
 import path from "node:path";
 
+export interface CallerIdentity {
+  auth_type: "oauth" | "static_token" | "ui_session";
+  client_id: string | null;
+  client_name: string | null;
+  alias?: string | null;
+}
+
 export interface AuditEntry {
   event?: string;
   node?: string;
+  auth_type?: CallerIdentity["auth_type"];
+  client_id?: string | null;
+  client_name?: string | null;
+  client_alias?: string | null;
   [key: string]: unknown;
   tool?: string;
   args?: Record<string, unknown>;

@@ -1379,4 +1379,273 @@ describe("Cloudflare Worker Hub (HubCore)", () => {
     );
     expect(dupResp.status).toBe(409);
   });
+
+  it("attributes MCP calls, tracks last_used_at/request_count, updates aliases, and cleans up unused clients", async () => {
+    const ctx = createMockCtx();
+    const env = {
+      HOST_REPL_TOKEN: "admin-secret",
+      OAUTH_PASSWORD: "pw",
+      OAUTH_CLIENT_ID: "static-env-client",
+      OAUTH_REDIRECT_URIS: "https://static.example/callback",
+    };
+    const hub = new HubCore(ctx, env);
+    const adminHeaders = { Authorization: "Bearer admin-secret" };
+
+    // Register two DCR clients: one will get tokens, one stays unused.
+    const regActiveResp = await hub.fetch(
+      new Request("https://hub.example/oauth/register", {
+        method: "POST",
+        body: JSON.stringify({
+          client_name: "Antigravity",
+          redirect_uris: ["https://antigravity.google/oauth-callback"],
+        }),
+      }),
+    );
+    const regActive = (await regActiveResp.json()) as { client_id: string };
+
+    const regUnusedResp = await hub.fetch(
+      new Request("https://hub.example/oauth/register", {
+        method: "POST",
+        body: JSON.stringify({
+          client_name: "Antigravity",
+          redirect_uris: ["https://antigravity.google/other-callback"],
+        }),
+      }),
+    );
+    const regUnused = (await regUnusedResp.json()) as { client_id: string };
+
+    // Authorize + exchange token for regActive.
+    const verifier = "pkce-verifier-worker-attribution-1234567890";
+    const challenge = await sha256Base64Url(verifier);
+    const authGet = await hub.fetch(
+      new Request(
+        `https://hub.example/oauth/authorize?response_type=code&client_id=${encodeURIComponent(regActive.client_id)}&redirect_uri=${encodeURIComponent("https://antigravity.google/oauth-callback")}&code_challenge=${challenge}&code_challenge_method=S256&state=s1`,
+      ),
+    );
+    const html = await authGet.text();
+    const csrf = /name="csrf_token" value="([^"]+)"/.exec(html)?.[1] ?? "";
+    const authPost = await hub.fetch(
+      new Request("https://hub.example/oauth/authorize", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          csrf_token: csrf,
+          client_id: regActive.client_id,
+          redirect_uri: "https://antigravity.google/oauth-callback",
+          response_type: "code",
+          code_challenge: challenge,
+          code_challenge_method: "S256",
+          state: "s1",
+          scope: "mcp:tools",
+          decision: "approve",
+          password: "pw",
+        }),
+      }),
+    );
+    const code = new URL(authPost.headers.get("location") || "").searchParams.get("code") || "";
+    const tokResp = await hub.fetch(
+      new Request("https://hub.example/oauth/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code,
+          client_id: regActive.client_id,
+          redirect_uri: "https://antigravity.google/oauth-callback",
+          code_verifier: verifier,
+        }),
+      }),
+    );
+    const tok = (await tokResp.json()) as { access_token: string };
+
+    // Call /mcp with OAuth token (before alias).
+    const mcpCall1 = await hub.fetch(
+      new Request("https://hub.example/mcp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${tok.access_token}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "list_nodes", arguments: {} },
+        }),
+      }),
+    );
+    expect(mcpCall1.status).toBe(200);
+
+    // Update alias for active DCR client and for static client; reject invalid alias/unknown id.
+    const badAliasResp = await hub.fetch(
+      new Request(
+        `https://hub.example/api/oauth/clients/${encodeURIComponent(regActive.client_id)}`,
+        {
+          method: "PATCH",
+          headers: { ...adminHeaders, "Content-Type": "application/json" },
+          body: JSON.stringify({ alias: 123 }),
+        },
+      ),
+    );
+    expect(badAliasResp.status).toBe(400);
+
+    const missingAliasResp = await hub.fetch(
+      new Request("https://hub.example/api/oauth/clients/missing-id", {
+        method: "PATCH",
+        headers: { ...adminHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ alias: "Nope" }),
+      }),
+    );
+    expect(missingAliasResp.status).toBe(404);
+
+    const patchActive = await hub.fetch(
+      new Request(
+        `https://hub.example/api/oauth/clients/${encodeURIComponent(regActive.client_id)}`,
+        {
+          method: "PATCH",
+          headers: { ...adminHeaders, "Content-Type": "application/json" },
+          body: JSON.stringify({ alias: "MacBook Pro" }),
+        },
+      ),
+    );
+    expect(patchActive.status).toBe(200);
+    expect(await patchActive.json()).toMatchObject({
+      ok: true,
+      client_id: regActive.client_id,
+      client_name: "Antigravity",
+      alias: "MacBook Pro",
+    });
+
+    const patchStatic = await hub.fetch(
+      new Request("https://hub.example/api/oauth/clients/static-env-client", {
+        method: "PATCH",
+        headers: { ...adminHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ alias: "Home Server" }),
+      }),
+    );
+    expect(patchStatic.status).toBe(200);
+
+    // Call /mcp with OAuth token (after alias) and with static token.
+    await hub.fetch(
+      new Request("https://hub.example/mcp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${tok.access_token}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "list_nodes", arguments: {} },
+        }),
+      }),
+    );
+    await hub.fetch(
+      new Request("https://hub.example/mcp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer admin-secret",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: { name: "list_nodes", arguments: {} },
+        }),
+      }),
+    );
+
+    // Re-instantiate HubCore to verify static client alias & metadata persist across restarts.
+    const hubRestarted = new HubCore(ctx, env);
+    const listResp = await hubRestarted.fetch(
+      new Request("https://hub.example/api/oauth/clients", { headers: adminHeaders }),
+    );
+    const listBody = (await listResp.json()) as {
+      clients: Array<{
+        client_id: string;
+        alias: string | null;
+        is_static: boolean;
+        last_used_at: number | null;
+        request_count: number;
+        active_tokens: number;
+      }>;
+    };
+    const activeEntry = listBody.clients.find((c) => c.client_id === regActive.client_id);
+    const staticEntry = listBody.clients.find((c) => c.client_id === "static-env-client");
+    const unusedEntry = listBody.clients.find((c) => c.client_id === regUnused.client_id);
+    expect(activeEntry?.alias).toBe("MacBook Pro");
+    expect(activeEntry?.request_count).toBe(2);
+    expect(typeof activeEntry?.last_used_at).toBe("number");
+    expect(staticEntry?.is_static).toBe(true);
+    expect(staticEntry?.alias).toBe("Home Server");
+    expect(unusedEntry?.last_used_at).toBeNull();
+    expect(unusedEntry?.request_count).toBe(0);
+
+    // Audit log records caller attribution for OAuth (with and without alias) and static token.
+    const fleetResp = await hubRestarted.fetch(
+      new Request("https://hub.example/api/fleet", { headers: adminHeaders }),
+    );
+    const fleet = (await fleetResp.json()) as {
+      audit: Array<{
+        tool?: string;
+        auth_type?: string;
+        client_id?: string;
+        client_name?: string;
+        client_alias?: string;
+      }>;
+    };
+    const toolEntries = fleet.audit.filter((a) => a.tool === "list_nodes");
+    expect(toolEntries[0]).toMatchObject({ auth_type: "static_token" });
+    expect(toolEntries[1]).toMatchObject({
+      auth_type: "oauth",
+      client_id: regActive.client_id,
+      client_name: "Antigravity",
+      client_alias: "MacBook Pro",
+    });
+    expect(toolEntries[2]).toMatchObject({
+      auth_type: "oauth",
+      client_id: regActive.client_id,
+      client_name: "Antigravity",
+    });
+    expect(toolEntries[2]?.client_alias).toBeUndefined();
+
+    // Cleanup removes 0-token DCR client, preserves active DCR client and 0-token static client.
+    const cleanupResp = await hubRestarted.fetch(
+      new Request("https://hub.example/api/oauth/clients/cleanup", {
+        method: "POST",
+        headers: adminHeaders,
+      }),
+    );
+    expect(cleanupResp.status).toBe(200);
+    expect(await cleanupResp.json()).toEqual({
+      ok: true,
+      removed_count: 1,
+      removed_client_ids: [regUnused.client_id],
+    });
+
+    const afterCleanup = (await (
+      await hubRestarted.fetch(
+        new Request("https://hub.example/api/oauth/clients", { headers: adminHeaders }),
+      )
+    ).json()) as { clients: Array<{ client_id: string }> };
+    expect(afterCleanup.clients.map((c) => c.client_id).sort()).toEqual(
+      [regActive.client_id, "static-env-client"].sort(),
+    );
+
+    // Clearing alias sets it back to null.
+    const clearAlias = await hubRestarted.fetch(
+      new Request(
+        `https://hub.example/api/oauth/clients/${encodeURIComponent(regActive.client_id)}`,
+        {
+          method: "PATCH",
+          headers: { ...adminHeaders, "Content-Type": "application/json" },
+          body: JSON.stringify({ alias: "   " }),
+        },
+      ),
+    );
+    expect(clearAlias.status).toBe(200);
+    expect(await clearAlias.json()).toMatchObject({ ok: true, alias: null });
+  });
 });

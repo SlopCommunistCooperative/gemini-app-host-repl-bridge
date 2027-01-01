@@ -1,9 +1,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { afterAll, describe, expect, it } from "vitest";
 import { InboundOAuthServer } from "../src/auth/oauth-server.js";
 import { AuditLogger } from "../src/infra/audit.js";
+import { createMcpServer } from "../src/mcp/server.js";
+import { JsReplRuntime } from "../src/runtime/js-repl.js";
+import { ShellRuntime } from "../src/runtime/shell.js";
 import { AuditFeed } from "../src/ui/audit-feed.js";
 import { FleetDashboardUI, redactString, sanitizeValue } from "../src/ui/dashboard.js";
 
@@ -129,6 +133,132 @@ describe("FleetDashboardUI", () => {
 
     const afterLogout = await app.request("/api/fleet", { headers: { Cookie: cookiePair } });
     expect(afterLogout.status).toBe(401);
+  });
+
+  it("supports PATCH alias and POST cleanup on /api/oauth/clients and attributes MCP tool calls", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "host-repl-ui-oauth-"));
+    try {
+      const oauthProvider = new InboundOAuthServer({
+        enabled: true,
+        stateDir: dir,
+        password: "pw",
+        staticClient: {
+          clientId: "static-1",
+          clientName: "Static App",
+          redirectUris: ["https://static.example/cb"],
+        },
+      });
+      const oauthApp = oauthProvider.createRoutes();
+      const reg = (await (
+        await oauthApp.request("https://mcp.example/oauth/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            client_name: "Temp App",
+            redirect_uris: ["https://temp.example/cb"],
+          }),
+        })
+      ).json()) as { client_id: string };
+
+      const auditLogger = new AuditLogger(dir, true);
+      const ui = new FleetDashboardUI({
+        oauthProvider,
+        auditLogger,
+        isAuthorized: (auth) => auth === "Bearer admin-tok",
+      });
+      const app = ui.createRoutes();
+      const headers = { Authorization: "Bearer admin-tok" };
+
+      const patchBad = await app.request(`/api/oauth/clients/${reg.client_id}`, {
+        method: "PATCH",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: "not-json",
+      });
+      expect(patchBad.status).toBe(400);
+
+      const patchOk = await app.request(`/api/oauth/clients/${reg.client_id}`, {
+        method: "PATCH",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ alias: "Dev Mac" }),
+      });
+      expect(patchOk.status).toBe(200);
+      expect(await patchOk.json()).toEqual({
+        ok: true,
+        client_id: reg.client_id,
+        client_name: "Temp App",
+        alias: "Dev Mac",
+      });
+
+      const cleanupRes = await app.request("/api/oauth/clients/cleanup", {
+        method: "POST",
+        headers,
+      });
+      expect(cleanupRes.status).toBe(200);
+      expect(await cleanupRes.json()).toEqual({
+        ok: true,
+        removed_count: 1,
+        removed_client_ids: [reg.client_id],
+      });
+
+      // Verify Node.js MCP server propagates authInfo.extra.caller into audit.jsonl.
+      const shellRuntime = new ShellRuntime();
+      const jsRepl = new JsReplRuntime();
+      try {
+        const mcpServer = createMcpServer({ shellRuntime, jsRepl, auditLogger });
+        const transport = new WebStandardStreamableHTTPServerTransport({
+          sessionIdGenerator: undefined,
+          enableJsonResponse: true,
+        });
+        await mcpServer.connect(transport);
+        const callRes = await transport.handleRequest(
+          new Request("https://mcp.example/mcp", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "application/json, text/event-stream",
+            },
+          }),
+          {
+            parsedBody: {
+              jsonrpc: "2.0",
+              id: 1,
+              method: "tools/call",
+              params: { name: "host_status", arguments: {} },
+            },
+            authInfo: {
+              token: "",
+              clientId: "mcp_demo",
+              scopes: [],
+              extra: {
+                caller: {
+                  auth_type: "oauth",
+                  client_id: "mcp_demo",
+                  client_name: "Demo Client",
+                  alias: "Studio",
+                },
+              },
+            },
+          },
+        );
+        expect(callRes.status).toBe(200);
+        const lines = fs
+          .readFileSync(path.join(dir, "audit.jsonl"), "utf8")
+          .trim()
+          .split("\n")
+          .map((l) => JSON.parse(l) as Record<string, unknown>);
+        expect(lines.at(-1)).toMatchObject({
+          tool: "host_status",
+          auth_type: "oauth",
+          client_id: "mcp_demo",
+          client_name: "Demo Client",
+          client_alias: "Studio",
+        });
+      } finally {
+        shellRuntime.cleanupAll();
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

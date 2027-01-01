@@ -197,7 +197,17 @@ export function summarizeForAudit(name, args) {
   return args;
 }
 
-export async function handleMcpMessage(msg, { listNodes, dispatchToNode, writeAudit }) {
+function callerAuditFields(caller) {
+  if (!caller || typeof caller !== "object") return {};
+  const out = {};
+  if (caller.auth_type) out.auth_type = caller.auth_type;
+  if (caller.client_id) out.client_id = caller.client_id;
+  if (caller.client_name) out.client_name = caller.client_name;
+  if (caller.alias) out.client_alias = caller.alias;
+  return out;
+}
+
+export async function handleMcpMessage(msg, { listNodes, dispatchToNode, writeAudit, caller = null }) {
   if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") {
     return {
       jsonrpc: "2.0",
@@ -241,7 +251,13 @@ export async function handleMcpMessage(msg, { listNodes, dispatchToNode, writeAu
       if (toolName === "list_nodes") {
         const payload = listNodes();
         const out = summarizeAuditOutput(toolName, payload, true);
-        writeAudit?.({ tool: toolName, ok: true, duration_ms: Date.now() - startedAt, ...(out ? { out } : {}) });
+        writeAudit?.({
+          tool: toolName,
+          ok: true,
+          duration_ms: Date.now() - startedAt,
+          ...(out ? { out } : {}),
+          ...callerAuditFields(caller),
+        });
         return {
           jsonrpc: "2.0",
           id,
@@ -275,6 +291,7 @@ export async function handleMcpMessage(msg, { listNodes, dispatchToNode, writeAu
           ok: !mcpResult?.isError,
           duration_ms: Date.now() - startedAt,
           ...(out ? { out } : {}),
+          ...callerAuditFields(caller),
         });
         return { jsonrpc: "2.0", id, result: mcpResult };
       } catch (err) {
@@ -286,6 +303,7 @@ export async function handleMcpMessage(msg, { listNodes, dispatchToNode, writeAu
           ok: false,
           error: errMsg,
           duration_ms: Date.now() - startedAt,
+          ...callerAuditFields(caller),
         });
         return {
           jsonrpc: "2.0",

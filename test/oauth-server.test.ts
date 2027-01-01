@@ -235,4 +235,141 @@ describe("InboundOAuthServer (OAuth 2.1)", () => {
       fs.rmSync(legacyDir, { recursive: true, force: true });
     }
   });
+
+  it("returns caller identity, tracks last_used_at/request_count, updates aliases, and cleans up unused clients", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "host-repl-oauth-attr-"));
+    try {
+      const server = new InboundOAuthServer({
+        enabled: true,
+        stateDir: dir,
+        publicUrl: "https://mcp.example.com",
+        password: "pw",
+        staticClient: {
+          clientId: "static-cli",
+          clientName: "Static CLI",
+          redirectUris: ["https://static.example/cb"],
+        },
+      });
+      const routes = server.createRoutes();
+
+      const regActive = (await (
+        await routes.request("https://mcp.example.com/oauth/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            client_name: "Antigravity",
+            redirect_uris: ["https://antigravity.google/cb"],
+          }),
+        })
+      ).json()) as { client_id: string };
+      const regUnused = (await (
+        await routes.request("https://mcp.example.com/oauth/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            client_name: "Antigravity",
+            redirect_uris: ["https://antigravity.google/cb2"],
+          }),
+        })
+      ).json()) as { client_id: string };
+
+      const verifier = "pkce-verifier-node-attribution-1234567890";
+      const challenge = sha256Base64Url(verifier);
+      const authGet = await routes.request(
+        `https://mcp.example.com/oauth/authorize?response_type=code&client_id=${regActive.client_id}&redirect_uri=${encodeURIComponent("https://antigravity.google/cb")}&code_challenge=${challenge}&code_challenge_method=S256`,
+      );
+      const csrf = /name="csrf" value="([^"]+)"/.exec(await authGet.text())?.[1] ?? "";
+      const authPost = await routes.request("https://mcp.example.com/oauth/authorize", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ csrf, decision: "approve", password: "pw" }),
+      });
+      const code = new URL(authPost.headers.get("location") || "").searchParams.get("code") || "";
+      const tok = (await (
+        await routes.request("https://mcp.example.com/oauth/token", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            grant_type: "authorization_code",
+            code,
+            client_id: regActive.client_id,
+            redirect_uri: "https://antigravity.google/cb",
+            code_verifier: verifier,
+          }),
+        })
+      ).json()) as { access_token: string };
+
+      expect(server.updateClientAlias("nonexistent", "x")).toMatchObject({
+        ok: false,
+        status: 404,
+      });
+      expect(server.updateClientAlias(regActive.client_id, 42)).toMatchObject({
+        ok: false,
+        status: 400,
+      });
+      expect(server.updateClientAlias(regActive.client_id, "x".repeat(121))).toMatchObject({
+        ok: false,
+        status: 400,
+      });
+      expect(server.updateClientAlias(regActive.client_id, "Work Laptop")).toEqual({
+        ok: true,
+        client_id: regActive.client_id,
+        client_name: "Antigravity",
+        alias: "Work Laptop",
+      });
+      expect(server.updateClientAlias("static-cli", "Env Static")).toMatchObject({
+        ok: true,
+        alias: "Env Static",
+      });
+
+      const caller = server.validateAccessToken(`Bearer ${tok.access_token}`);
+      expect(caller).toEqual({
+        auth_type: "oauth",
+        client_id: regActive.client_id,
+        client_name: "Antigravity",
+        alias: "Work Laptop",
+      });
+      // Non-recording verify does not increment request_count.
+      expect(server.verifyAccessToken(`Bearer ${tok.access_token}`)).toBe(true);
+
+      // Reload from disk preserves alias, request_count, last_used_at (including static client).
+      const reloaded = new InboundOAuthServer({
+        enabled: true,
+        stateDir: dir,
+        publicUrl: "https://mcp.example.com",
+        password: "pw",
+        staticClient: {
+          clientId: "static-cli",
+          clientName: "Static CLI",
+          redirectUris: ["https://static.example/cb"],
+        },
+      });
+      const clients = reloaded.listClients();
+      const active = clients.find((c) => c.client_id === regActive.client_id);
+      const staticC = clients.find((c) => c.client_id === "static-cli");
+      expect(active?.alias).toBe("Work Laptop");
+      expect(active?.request_count).toBe(1);
+      expect(typeof active?.last_used_at).toBe("number");
+      expect(staticC?.alias).toBe("Env Static");
+      expect(staticC?.is_static).toBe(true);
+
+      expect(reloaded.cleanupUnusedClients()).toEqual({
+        ok: true,
+        removed_count: 1,
+        removed_client_ids: [regUnused.client_id],
+      });
+      expect(
+        reloaded
+          .listClients()
+          .map((c) => c.client_id)
+          .sort(),
+      ).toEqual([regActive.client_id, "static-cli"].sort());
+      expect(reloaded.updateClientAlias(regActive.client_id, "")).toMatchObject({
+        ok: true,
+        alias: null,
+      });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

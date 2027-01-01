@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
+import type { CallerIdentity } from "../infra/audit.js";
 import { prefsOf } from "../ui/request-prefs.js";
 import { renderConsentPage, renderMessagePage } from "../ui/templates.js";
 import type { ExternalIdpUser } from "./external-idp.js";
@@ -16,11 +17,14 @@ interface RegisteredClient {
   client_id: string;
   client_secret: string | null;
   client_name: string;
+  alias?: string | null;
   redirect_uris: string[];
   grant_types: string[];
   response_types: string[];
   token_endpoint_auth_method: string;
   created_at: number;
+  last_used_at?: number | null;
+  request_count?: number;
 }
 
 interface StoredAccessToken {
@@ -201,17 +205,22 @@ export class InboundOAuthServer {
     this.loadState();
 
     if (options.staticClient) {
+      const existing = this.clients.get(options.staticClient.clientId);
       this.clients.set(options.staticClient.clientId, {
         client_id: options.staticClient.clientId,
         client_secret: options.staticClient.clientSecret ?? null,
-        client_name: options.staticClient.clientName ?? "Configured MCP Client",
+        client_name:
+          options.staticClient.clientName ?? existing?.client_name ?? "Configured MCP Client",
+        alias: existing?.alias ?? null,
         redirect_uris: options.staticClient.redirectUris,
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
         token_endpoint_auth_method: options.staticClient.clientSecret
           ? "client_secret_post"
           : "none",
-        created_at: Date.now(),
+        created_at: existing?.created_at ?? Date.now(),
+        last_used_at: existing?.last_used_at ?? null,
+        request_count: existing?.request_count ?? 0,
       });
     }
   }
@@ -369,8 +378,11 @@ export class InboundOAuthServer {
       return {
         client_id: c.client_id,
         client_name: c.client_name || c.client_id,
+        alias: c.alias ?? null,
         redirect_uris: Array.isArray(c.redirect_uris) ? c.redirect_uris : [],
         created_at: c.created_at ?? null,
+        last_used_at: c.last_used_at ?? null,
+        request_count: c.request_count ?? 0,
         is_static: this.staticClientId !== null && c.client_id === this.staticClientId,
         active_access_tokens: activeAccess,
         active_refresh_tokens: activeRefresh,
@@ -380,9 +392,82 @@ export class InboundOAuthServer {
 
     clients.sort((a, b) => {
       if (b.active_tokens !== a.active_tokens) return b.active_tokens - a.active_tokens;
+      const lastDiff = Number(b.last_used_at || 0) - Number(a.last_used_at || 0);
+      if (lastDiff !== 0) return lastDiff;
       return Number(b.created_at || 0) - Number(a.created_at || 0);
     });
     return clients;
+  }
+
+  updateClientAlias(clientId: string, rawAlias: unknown) {
+    const id = String(clientId || "").trim();
+    const client = id ? this.clients.get(id) : undefined;
+    if (!client) {
+      return { ok: false as const, status: 404, error: "OAuth client not found." };
+    }
+    if (rawAlias !== null && rawAlias !== undefined && typeof rawAlias !== "string") {
+      return { ok: false as const, status: 400, error: "Alias must be a string or null." };
+    }
+    const trimmed = typeof rawAlias === "string" ? rawAlias.trim() : "";
+    if (trimmed.length > 120) {
+      return { ok: false as const, status: 400, error: "Alias must be at most 120 characters." };
+    }
+    const normalized = trimmed || null;
+    client.alias = normalized;
+    this.saveState();
+    return {
+      ok: true as const,
+      client_id: id,
+      client_name: client.client_name || id,
+      alias: normalized,
+    };
+  }
+
+  cleanupUnusedClients() {
+    const now = Date.now();
+    const activeIds = new Set<string>();
+    let pruned = false;
+    for (const [k, v] of this.accessTokens.entries()) {
+      if (v.expires_at <= now) {
+        this.accessTokens.delete(k);
+        pruned = true;
+        continue;
+      }
+      activeIds.add(v.client_id);
+    }
+    for (const [k, v] of this.refreshTokens.entries()) {
+      if (v.expires_at <= now) {
+        this.refreshTokens.delete(k);
+        pruned = true;
+        continue;
+      }
+      activeIds.add(v.client_id);
+    }
+    for (const [k, v] of this.authCodes.entries()) {
+      if (v.expires_at <= now) {
+        this.authCodes.delete(k);
+      }
+    }
+    const removedIds: string[] = [];
+    for (const id of Array.from(this.clients.keys())) {
+      if (this.staticClientId !== null && id === this.staticClientId) continue;
+      if (activeIds.has(id)) continue;
+      this.clients.delete(id);
+      for (const [k, v] of this.authCodes.entries()) {
+        if (v.client_id === id) {
+          this.authCodes.delete(k);
+        }
+      }
+      removedIds.push(id);
+    }
+    if (removedIds.length > 0 || pruned) {
+      this.saveState();
+    }
+    return {
+      ok: true as const,
+      removed_count: removedIds.length,
+      removed_client_ids: removedIds,
+    };
   }
 
   revokeClient(clientId: string) {
@@ -424,19 +509,38 @@ export class InboundOAuthServer {
     };
   }
 
-  verifyAccessToken(authHeader: string | undefined): boolean {
-    if (!this.enabled || !authHeader) return false;
+  validateAccessToken(
+    authHeader: string | undefined,
+    options?: { recordUsage?: boolean },
+  ): CallerIdentity | null {
+    if (!this.enabled || !authHeader) return null;
     const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
-    if (!match?.[1]) return false;
+    if (!match?.[1]) return null;
     const token = match[1].trim();
     const record = this.accessTokens.get(token);
-    if (!record) return false;
-    if (record.expires_at <= Date.now()) {
+    if (!record) return null;
+    const now = Date.now();
+    if (record.expires_at <= now) {
       this.accessTokens.delete(token);
       this.saveState();
-      return false;
+      return null;
     }
-    return true;
+    const client = this.clients.get(record.client_id);
+    if (options?.recordUsage !== false && client) {
+      client.last_used_at = now;
+      client.request_count = (client.request_count ?? 0) + 1;
+      this.saveState();
+    }
+    return {
+      auth_type: "oauth",
+      client_id: record.client_id,
+      client_name: client?.client_name || record.client_id,
+      alias: client?.alias ?? null,
+    };
+  }
+
+  verifyAccessToken(authHeader: string | undefined): boolean {
+    return Boolean(this.validateAccessToken(authHeader, { recordUsage: false }));
   }
 
   private consentPage(

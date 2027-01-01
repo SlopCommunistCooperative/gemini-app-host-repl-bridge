@@ -52,11 +52,14 @@ export class WorkerOAuthProvider {
         client_id TEXT PRIMARY KEY,
         client_secret TEXT,
         client_name TEXT,
+        alias TEXT,
         redirect_uris TEXT NOT NULL,
         grant_types TEXT NOT NULL,
         response_types TEXT NOT NULL,
         token_endpoint_auth_method TEXT NOT NULL,
-        created_at INTEGER NOT NULL
+        created_at INTEGER NOT NULL,
+        last_used_at INTEGER,
+        request_count INTEGER NOT NULL DEFAULT 0
       );
       CREATE TABLE IF NOT EXISTS oauth_auth_codes (
         code TEXT PRIMARY KEY,
@@ -87,6 +90,17 @@ export class WorkerOAuthProvider {
         expires_at INTEGER NOT NULL
       );
     `);
+    for (const stmt of [
+      "ALTER TABLE oauth_clients ADD COLUMN alias TEXT",
+      "ALTER TABLE oauth_clients ADD COLUMN last_used_at INTEGER",
+      "ALTER TABLE oauth_clients ADD COLUMN request_count INTEGER NOT NULL DEFAULT 0",
+    ]) {
+      try {
+        this.sql.exec(stmt);
+      } catch {
+        // column already exists
+      }
+    }
   }
 
   _seedStaticClient() {
@@ -98,9 +112,13 @@ export class WorkerOAuthProvider {
       .filter(Boolean);
     const clientSecret = this.env.OAUTH_CLIENT_SECRET || null;
     this.sql.exec(
-      `INSERT OR REPLACE INTO oauth_clients
+      `INSERT INTO oauth_clients
        (client_id, client_secret, client_name, redirect_uris, grant_types, response_types, token_endpoint_auth_method, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(client_id) DO UPDATE SET
+         client_secret = excluded.client_secret,
+         redirect_uris = excluded.redirect_uris,
+         token_endpoint_auth_method = excluded.token_endpoint_auth_method`,
       clientId,
       clientSecret,
       "Configured Static Client",
@@ -163,7 +181,9 @@ export class WorkerOAuthProvider {
     }
     const staticId = this.env.OAUTH_CLIENT_ID || null;
     const clients = this.sql
-      .exec("SELECT client_id, client_name, redirect_uris, created_at FROM oauth_clients")
+      .exec(
+        "SELECT client_id, client_name, alias, redirect_uris, created_at, last_used_at, request_count FROM oauth_clients"
+      )
       .toArray()
       .map((r) => {
         let redirectUris = [];
@@ -178,11 +198,15 @@ export class WorkerOAuthProvider {
         const createdRaw = Number(r.created_at || 0);
         // Static client stores ms, DCR stores seconds — normalize to ms.
         const createdAt = createdRaw > 0 && createdRaw < 1e12 ? createdRaw * 1000 : createdRaw || null;
+        const lastUsedAt = r.last_used_at != null ? Number(r.last_used_at) : null;
         return {
           client_id: r.client_id,
           client_name: r.client_name || r.client_id,
+          alias: r.alias || null,
           redirect_uris: redirectUris,
           created_at: createdAt,
+          last_used_at: lastUsedAt && Number.isFinite(lastUsedAt) ? lastUsedAt : null,
+          request_count: Number(r.request_count || 0),
           is_static: Boolean(staticId && r.client_id === staticId),
           active_access_tokens: activeAccess,
           active_refresh_tokens: activeRefresh,
@@ -191,9 +215,63 @@ export class WorkerOAuthProvider {
       });
     clients.sort((a, b) => {
       if (b.active_tokens !== a.active_tokens) return b.active_tokens - a.active_tokens;
+      const lastDiff = Number(b.last_used_at || 0) - Number(a.last_used_at || 0);
+      if (lastDiff !== 0) return lastDiff;
       return Number(b.created_at || 0) - Number(a.created_at || 0);
     });
     return clients;
+  }
+
+  updateClientAlias(clientId, rawAlias) {
+    const id = String(clientId || "").trim();
+    const client = id ? this._getClient(id) : null;
+    if (!client) {
+      return { ok: false, status: 404, error: "OAuth client not found." };
+    }
+    if (rawAlias !== null && rawAlias !== undefined && typeof rawAlias !== "string") {
+      return { ok: false, status: 400, error: "Alias must be a string or null." };
+    }
+    const trimmed = typeof rawAlias === "string" ? rawAlias.trim() : "";
+    if (trimmed.length > 120) {
+      return { ok: false, status: 400, error: "Alias must be at most 120 characters." };
+    }
+    const normalized = trimmed || null;
+    this.sql.exec("UPDATE oauth_clients SET alias = ? WHERE client_id = ?", normalized, id);
+    return {
+      ok: true,
+      client_id: id,
+      client_name: client.client_name,
+      alias: normalized,
+    };
+  }
+
+  cleanupUnusedClients() {
+    this._pruneExpired();
+    const activeIds = new Set();
+    for (const row of this.sql.exec("SELECT DISTINCT client_id FROM oauth_access_tokens").toArray()) {
+      activeIds.add(row.client_id);
+    }
+    for (const row of this.sql.exec("SELECT DISTINCT client_id FROM oauth_refresh_tokens").toArray()) {
+      activeIds.add(row.client_id);
+    }
+    const staticId = this.env.OAUTH_CLIENT_ID || null;
+    const removedIds = [];
+    for (const row of this.sql.exec("SELECT client_id FROM oauth_clients").toArray()) {
+      const id = row.client_id;
+      if (staticId && id === staticId) continue;
+      if (activeIds.has(id)) continue;
+      this.sql.exec("DELETE FROM oauth_auth_codes WHERE client_id = ?", id);
+      this.sql.exec("DELETE FROM oauth_clients WHERE client_id = ?", id);
+      removedIds.push(id);
+      if (this.registrationClientCount !== null && this.registrationClientCount > 0) {
+        this.registrationClientCount -= 1;
+      }
+    }
+    return {
+      ok: true,
+      removed_count: removedIds.length,
+      removed_client_ids: removedIds,
+    };
   }
 
   revokeClient(clientId) {
@@ -232,32 +310,55 @@ export class WorkerOAuthProvider {
     };
   }
 
-  async validateAccessToken(request) {
-    if (!this.enabled) return false;
+  async validateAccessToken(request, { recordUsage = true } = {}) {
+    if (!this.enabled) return null;
     const auth = request.headers.get("authorization") || "";
-    if (!auth.startsWith("Bearer ")) return false;
+    if (!auth.startsWith("Bearer ")) return null;
     const raw = auth.slice(7).trim();
-    if (!raw) return false;
+    if (!raw) return null;
     const hash = await sha256Hex(raw);
     const rows = this.sql
-      .exec("SELECT expires_at FROM oauth_access_tokens WHERE token_hash = ?", hash)
+      .exec(
+        `SELECT t.expires_at, t.client_id, c.client_name, c.alias
+         FROM oauth_access_tokens t
+         LEFT JOIN oauth_clients c ON c.client_id = t.client_id
+         WHERE t.token_hash = ?`,
+        hash
+      )
       .toArray();
-    if (rows.length === 0) return false;
-    if (Number(rows[0].expires_at) <= Date.now()) {
+    if (rows.length === 0) return null;
+    const row = rows[0];
+    if (Number(row.expires_at) <= Date.now()) {
       this.sql.exec("DELETE FROM oauth_access_tokens WHERE token_hash = ?", hash);
-      return false;
+      return null;
     }
-    return true;
+    if (recordUsage) {
+      this.sql.exec(
+        "UPDATE oauth_clients SET last_used_at = ?, request_count = COALESCE(request_count, 0) + 1 WHERE client_id = ?",
+        Date.now(),
+        row.client_id
+      );
+    }
+    return {
+      auth_type: "oauth",
+      client_id: row.client_id,
+      client_name: row.client_name || row.client_id,
+      alias: row.alias || null,
+    };
   }
 
   _getClient(clientId) {
     const rows = this.sql.exec("SELECT * FROM oauth_clients WHERE client_id = ?", clientId).toArray();
     if (rows.length === 0) return null;
     const r = rows[0];
+    const lastUsedAt = r.last_used_at != null ? Number(r.last_used_at) : null;
     return {
       client_id: r.client_id,
       client_secret: r.client_secret || null,
       client_name: r.client_name || "MCP Client",
+      alias: r.alias || null,
+      last_used_at: lastUsedAt && Number.isFinite(lastUsedAt) ? lastUsedAt : null,
+      request_count: Number(r.request_count || 0),
       redirect_uris: JSON.parse(r.redirect_uris || "[]"),
       grant_types: JSON.parse(r.grant_types || "[]"),
       response_types: JSON.parse(r.response_types || "[]"),
@@ -547,7 +648,12 @@ export class WorkerOAuthProvider {
       Date.now() + AUTH_CODE_TTL_MS
     );
 
-    this.writeAudit?.({ event: "oauth_authorize_approved", client_id: v.clientId });
+    this.writeAudit?.({
+      event: "oauth_authorize_approved",
+      client_id: v.clientId,
+      client_name: v.client.client_name,
+      ...(v.client.alias ? { client_alias: v.client.alias } : {}),
+    });
 
     redirect.searchParams.set("code", code);
     if (v.state) redirect.searchParams.set("state", v.state);
@@ -661,7 +767,13 @@ export class WorkerOAuthProvider {
         scope: record.scope,
         resource: record.resource,
       });
-      this.writeAudit?.({ event: "oauth_token_issued", grant_type: grantType, client_id: record.client_id });
+      this.writeAudit?.({
+        event: "oauth_token_issued",
+        grant_type: grantType,
+        client_id: record.client_id,
+        client_name: client?.client_name || record.client_id,
+        ...(client?.alias ? { client_alias: client.alias } : {}),
+      });
       return jsonResponse(tokens, 200, { "Cache-Control": "no-store" });
     }
 
@@ -694,7 +806,12 @@ export class WorkerOAuthProvider {
         scope: record.scope,
         resource: record.resource,
       });
-      this.writeAudit?.({ event: "oauth_token_refreshed", client_id: record.client_id });
+      this.writeAudit?.({
+        event: "oauth_token_refreshed",
+        client_id: record.client_id,
+        client_name: client?.client_name || record.client_id,
+        ...(client?.alias ? { client_alias: client.alias } : {}),
+      });
       return jsonResponse(tokens, 200, { "Cache-Control": "no-store" });
     }
 

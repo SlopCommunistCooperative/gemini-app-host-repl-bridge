@@ -582,6 +582,41 @@ export class FleetDashboardUI {
       );
     });
 
+    app.post("/api/oauth/clients/cleanup", (c) => {
+      const denied = authorizeAdminApi(c, true);
+      if (denied) return denied;
+      if (!this.oauthProvider?.enabled) {
+        return c.json({ ok: false, error: "OAuth is not enabled." }, 404, noStore);
+      }
+      return c.json(this.oauthProvider.cleanupUnusedClients(), 200, noStore);
+    });
+
+    app.patch("/api/oauth/clients/:id", async (c) => {
+      const denied = authorizeAdminApi(c, true);
+      if (denied) return denied;
+      if (!this.oauthProvider?.enabled) {
+        return c.json({ ok: false, error: "OAuth is not enabled." }, 404, noStore);
+      }
+      let body: unknown;
+      try {
+        body = await c.req.json();
+      } catch {
+        return c.json({ ok: false, error: "Invalid JSON body." }, 400, noStore);
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return c.json({ ok: false, error: "Body must be a JSON object." }, 400, noStore);
+      }
+      const result = this.oauthProvider.updateClientAlias(
+        c.req.param("id"),
+        (body as { alias?: unknown }).alias,
+      );
+      if (!result.ok) {
+        const { status = 400, ...rest } = result;
+        return c.json(rest, status as 400 | 404, noStore);
+      }
+      return c.json(result, 200, noStore);
+    });
+
     app.delete("/api/oauth/clients/:id", (c) => {
       const denied = authorizeAdminApi(c, true);
       if (denied) return denied;
