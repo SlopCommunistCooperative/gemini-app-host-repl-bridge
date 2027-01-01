@@ -100,6 +100,8 @@ export class HubCore {
       oauthAdmin: {
         isEnabled: () => this.oauth.enabled,
         listClients: () => this.oauth.listClients(),
+        updateClientAlias: (id, alias) => this.oauth.updateClientAlias(id, alias),
+        cleanupUnusedClients: () => this.oauth.cleanupUnusedClients(),
         revokeClient: (id) => this.oauth.revokeClient(id),
       },
       getFleetData: (node) => {
@@ -453,17 +455,23 @@ export class HubCore {
     return { status: "unauthorized" };
   }
 
-  async isAuthorized(request) {
+  async authenticateRequest(request, { recordUsage = true } = {}) {
     if (this.staticToken) {
       const auth = request.headers.get("authorization") || "";
       if (timingSafeEqualStr(auth, `Bearer ${this.staticToken}`)) {
-        return true;
+        return {
+          auth_type: "static_token",
+          client_id: null,
+          client_name: null,
+          alias: null,
+        };
       }
     }
-    if (await this.oauth.validateAccessToken(request)) {
-      return true;
-    }
-    return false;
+    return this.oauth.validateAccessToken(request, { recordUsage });
+  }
+
+  async isAuthorized(request) {
+    return Boolean(await this.authenticateRequest(request, { recordUsage: false }));
   }
 
   listNodes({ includePending = false } = {}) {
@@ -1056,7 +1064,7 @@ export class HubCore {
     }
   }
 
-  async _handlePostMcp(request) {
+  async _handlePostMcp(request, caller = null) {
     const incomingSessionId = request.headers.get("mcp-session-id");
     if (incomingSessionId && this.deletedSessions.has(incomingSessionId)) {
       return jsonResponse(
@@ -1087,6 +1095,7 @@ export class HubCore {
         listNodes: () => this.listNodes(),
         dispatchToNode: (node, tool, args) => this.dispatchToNode(node, tool, args),
         writeAudit: (entry) => this.writeAudit(entry),
+        caller,
       });
       if (resp !== null) {
         responses.push(resp);
@@ -1163,7 +1172,10 @@ export class HubCore {
       return textResponse("Not Found", 404);
     }
 
-    if (!(await this.isAuthorized(request))) {
+    const caller = await this.authenticateRequest(request, {
+      recordUsage: request.method === "POST",
+    });
+    if (!caller) {
       const headers = {};
       if (this.oauth.enabled) {
         headers["WWW-Authenticate"] = this.oauth.getWwwAuthenticateHeader(request);
@@ -1171,7 +1183,7 @@ export class HubCore {
       return textResponse("Unauthorized", 401, headers);
     }
 
-    if (request.method === "POST") return this._handlePostMcp(request);
+    if (request.method === "POST") return this._handlePostMcp(request, caller);
     if (request.method === "GET") return this._handleGetMcp(request);
     if (request.method === "DELETE") return this._handleDeleteMcp(request);
 

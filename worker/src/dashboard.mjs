@@ -4,6 +4,7 @@ import {
   jsonResponse,
   parseCookies,
   randomUrlSafe,
+  readBodyLimited,
   sha256Hex,
   timingSafeEqualStr,
 } from "./utils.mjs";
@@ -308,7 +309,49 @@ export class WorkerDashboardUI {
       );
     }
 
+    if (pathname === "/api/oauth/clients/cleanup" && request.method === "POST") {
+      const denied = await this._authorizeAdminApi(request, url, { mutating: true });
+      if (denied) return denied;
+      if (!this.oauthAdmin || !this.oauthAdmin.isEnabled()) {
+        return jsonResponse({ ok: false, error: "OAuth is not enabled." }, 404, NO_STORE);
+      }
+      return adminJson(this.oauthAdmin.cleanupUnusedClients());
+    }
+
     const oauthMatch = pathname.match(/^\/api\/oauth\/clients\/([^/]+)$/);
+    if (oauthMatch && request.method === "PATCH") {
+      const denied = await this._authorizeAdminApi(request, url, { mutating: true });
+      if (denied) return denied;
+      if (!this.oauthAdmin || !this.oauthAdmin.isEnabled()) {
+        return jsonResponse({ ok: false, error: "OAuth is not enabled." }, 404, NO_STORE);
+      }
+      let clientId;
+      try {
+        clientId = decodeURIComponent(oauthMatch[1]);
+      } catch {
+        return jsonResponse({ ok: false, error: "Invalid client ID." }, 400, NO_STORE);
+      }
+      let raw;
+      try {
+        raw = await readBodyLimited(request, 4096);
+      } catch {
+        return jsonResponse({ ok: false, error: "Invalid request body." }, 400, NO_STORE);
+      }
+      if (raw === null) {
+        return jsonResponse({ ok: false, error: "Request body is too large." }, 413, NO_STORE);
+      }
+      let body;
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        return jsonResponse({ ok: false, error: "Invalid JSON body." }, 400, NO_STORE);
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return jsonResponse({ ok: false, error: "Body must be a JSON object." }, 400, NO_STORE);
+      }
+      return adminJson(this.oauthAdmin.updateClientAlias(clientId, body.alias));
+    }
+
     if (oauthMatch && request.method === "DELETE") {
       const denied = await this._authorizeAdminApi(request, url, { mutating: true });
       if (denied) return denied;

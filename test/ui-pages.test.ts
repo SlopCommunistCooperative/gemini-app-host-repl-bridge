@@ -216,6 +216,9 @@ interface MockElement {
   disabled: boolean;
   open: boolean;
   value: string;
+  title: string;
+  placeholder: string;
+  maxLength: number;
   type: string;
   clientWidth: number;
   isConnected: boolean;
@@ -291,6 +294,9 @@ function mountDashboard(
       disabled: false,
       open: false,
       value: "",
+      title: "",
+      placeholder: "",
+      maxLength: 0,
       type: "",
       clientWidth: 1024,
       isConnected: true,
@@ -410,12 +416,17 @@ function mountDashboard(
     dispatchEvent: () => true,
     execCommand: () => true,
   };
-  const fetchCalls: Array<{ url: string; method: string }> = [];
+  const fetchCalls: Array<{ url: string; method: string; body?: string }> = [];
+  const confirmCalls: string[] = [];
   const win = {
     isSecureContext: false,
     document: doc,
     location: loc,
     navigator: { languages: ["en-US"] },
+    confirm: (msg: string) => {
+      confirmCalls.push(msg);
+      return true;
+    },
     history: {
       replaceState: (_s: unknown, _t: string, nextUrl: string) => {
         const i = nextUrl.indexOf("#");
@@ -449,7 +460,11 @@ function mountDashboard(
     addEventListener: () => {},
     getSelection: () => "",
     fetch: async (url: string, init?: RequestInit) => {
-      fetchCalls.push({ url, method: init?.method ?? "GET" });
+      fetchCalls.push({
+        url,
+        method: init?.method ?? "GET",
+        ...(typeof init?.body === "string" ? { body: init.body } : {}),
+      });
       const res = await onFetch(url, init);
       return {
         status: res.status,
@@ -467,6 +482,7 @@ function mountDashboard(
     el: (id: string) => byId.get(id) as MockElement,
     loc,
     fetchCalls,
+    confirmCalls,
     poll: async () => {
       for (const fn of intervals) fn();
       await flush();
@@ -879,6 +895,196 @@ describe("dashboard machine management UI", () => {
     expect(grid.findAll((x) => x.classList.contains("pin-card"))).toHaveLength(2);
     expect(textOf(grid)).toContain("CPU 38%");
     expect(textOf(grid)).not.toContain("CPU 12%");
+  });
+
+  it("shows caller attribution in activity logs and manages OAuth aliases, revoke/clear, and cleanup", async () => {
+    const now = Date.now();
+    const dcrActive = "mcp_active_1234567890abcdef";
+    const dcrUnused = "mcp_unused_0987654321fedcba";
+    let clients = [
+      {
+        client_id: dcrActive,
+        client_name: "Antigravity",
+        alias: "MacBook Pro",
+        redirect_uris: ["https://antigravity.google/oauth-callback?mode=prod"],
+        created_at: now - 3600_000,
+        last_used_at: now - 120_000,
+        request_count: 7,
+        is_static: false,
+        active_tokens: 2,
+      },
+      {
+        client_id: dcrUnused,
+        client_name: "Antigravity",
+        alias: null,
+        redirect_uris: ["https://antigravity.google/old-callback"],
+        created_at: now - 7200_000,
+        last_used_at: null,
+        request_count: 0,
+        is_static: false,
+        active_tokens: 0,
+      },
+      {
+        client_id: "static-env-client",
+        client_name: "Configured Static Client",
+        alias: null,
+        redirect_uris: ["https://static.example/callback"],
+        created_at: now - 86400_000,
+        last_used_at: null,
+        request_count: 0,
+        is_static: true,
+        active_tokens: 1,
+      },
+    ];
+    const fleet = {
+      ok: true,
+      now,
+      hub: {
+        enabled: true,
+        default_node: "mac",
+        oauth: { enabled: true, registered_clients: 3, active_access_tokens: 2 },
+      },
+      nodes: [{ id: "mac", type: "agent", online: true, is_default: true }],
+      audit: [
+        {
+          ts: new Date(now - 60_000).toISOString(),
+          tool: "shell_exec",
+          node: "mac",
+          args: { command: "uname -a" },
+          ok: true,
+          duration_ms: 120,
+          auth_type: "oauth",
+          client_id: dcrActive,
+          client_name: "Antigravity",
+          client_alias: "MacBook Pro",
+        },
+        {
+          ts: new Date(now - 30_000).toISOString(),
+          tool: "shell_exec",
+          node: "mac",
+          args: { command: "whoami" },
+          ok: true,
+          duration_ms: 80,
+          auth_type: "static_token",
+        },
+      ],
+    };
+
+    const app = mountDashboard(fleet, async (url, init) => {
+      if (url.startsWith("/api/fleet")) return { status: 200, body: fleet };
+      if (url === "/api/oauth/clients" && (!init?.method || init.method === "GET")) {
+        return { status: 200, body: { ok: true, enabled: true, clients } };
+      }
+      if (
+        url === `/api/oauth/clients/${encodeURIComponent(dcrUnused)}` &&
+        init?.method === "PATCH"
+      ) {
+        const parsed = JSON.parse(String(init.body || "{}")) as { alias: string | null };
+        clients = clients.map((c) =>
+          c.client_id === dcrUnused ? { ...c, alias: parsed.alias } : c,
+        );
+        return {
+          status: 200,
+          body: { ok: true, client_id: dcrUnused, client_name: "Antigravity", alias: parsed.alias },
+        };
+      }
+      if (url === "/api/oauth/clients/cleanup" && init?.method === "POST") {
+        clients = clients.filter((c) => c.is_static || c.active_tokens > 0);
+        return {
+          status: 200,
+          body: { ok: true, removed_count: 1, removed_client_ids: [dcrUnused] },
+        };
+      }
+      if (url.startsWith("/api/oauth/clients/") && init?.method === "DELETE") {
+        const id = decodeURIComponent(url.slice("/api/oauth/clients/".length));
+        clients = clients.map((c) =>
+          c.client_id === id && c.is_static ? { ...c, active_tokens: 0 } : c,
+        );
+        return { status: 200, body: { ok: true, client_id: id } };
+      }
+      return { status: 404, body: { ok: false } };
+    });
+
+    // Activity rows display request caller summary and full detail.
+    const callers = app.el("rows").findAll((n) => n.classList.contains("rec-caller"));
+    expect(callers.map((c) => c.textContent)).toEqual([
+      "MacBook Pro (mcp_active…cdef)",
+      "Fixed token",
+    ]);
+    expect(callers[0]?.title).toContain("MacBook Pro (Antigravity)");
+    expect(callers[0]?.title).toContain(dcrActive);
+    expect(app.el("rows").textAll()).toContain("Caller");
+
+    // Open menu to trigger loadOAuthApps().
+    const menu = app.el("menu");
+    menu.open = true;
+    for (const fn of menu.listeners.toggle ?? []) fn({ target: menu });
+    await app.flush();
+
+    const listEl = app.el("oauth-apps-list");
+    const items = listEl.findAll((n) => n.classList.contains("oauth-app"));
+    expect(items).toHaveLength(3);
+
+    // First item (aliased active DCR): alias, short ID + full ID title, full redirect_uri title, last_used_at, Revoke & delete.
+    expect(items[0]?.textAll()).toContain("MacBook Pro");
+    expect(items[0]?.textAll()).toContain("(Antigravity)");
+    expect(items[0]?.textAll()).toContain("mcp_active…cdef");
+    expect(items[0]?.textAll()).toContain("7 reqs");
+    expect(items[0]?.textAll()).toContain("Last used");
+    expect(items[0]?.textAll()).toContain("Registered");
+    expect(items[0]?.textAll()).toContain("Revoke & delete");
+    const activeIdBtn = items[0]?.findAll((n) => n.classList.contains("oauth-app-id"))[0];
+    expect(activeIdBtn?.title).toContain(dcrActive);
+    const activeMeta = items[0]?.findAll((n) => n.classList.contains("oauth-app-meta"))[0];
+    expect(activeMeta?.title).toBe("https://antigravity.google/oauth-callback?mode=prod");
+
+    // Static item shows Clear tokens and mentions OAUTH_CLIENT_ID on confirm.
+    expect(items[2]?.textAll()).toContain("Clear tokens");
+    const clearBtn = items[2]?.findAll(
+      (n) => n.tag === "button" && n.textContent === "Clear tokens",
+    )[0];
+    clearBtn?.click();
+    await app.flush();
+    expect(app.confirmCalls.at(-1)).toContain("OAUTH_CLIENT_ID");
+    expect(app.el("said").textContent).toContain("Cleared tokens");
+
+    // Edit alias for unused DCR client.
+    const unusedItem = app
+      .el("oauth-apps-list")
+      .findAll((n) => n.classList.contains("oauth-app"))[1];
+    unusedItem?.findAll((n) => n.tag === "button" && n.textContent === "Alias")[0]?.click();
+    const input = app
+      .el("oauth-apps-list")
+      .findAll((n) => n.classList.contains("oauth-alias-input"))[0];
+    expect(input).toBeDefined();
+    if (input) input.value = "Old Desktop";
+    app
+      .el("oauth-apps-list")
+      .findAll((n) => n.tag === "button" && n.textContent === "Save")[0]
+      ?.click();
+    await app.flush();
+    expect(app.fetchCalls).toContainEqual({
+      url: `/api/oauth/clients/${encodeURIComponent(dcrUnused)}`,
+      method: "PATCH",
+      body: JSON.stringify({ alias: "Old Desktop" }),
+    });
+    expect(app.el("oauth-apps-list").textAll()).toContain("Old Desktop");
+
+    // Clean up unused button removes the 0-token DCR app only.
+    const cleanupBtn = app.el("oauth-apps-cleanup");
+    expect(cleanupBtn.hidden).toBe(false);
+    expect(cleanupBtn.textContent).toBe("Clean up unused (1)");
+    cleanupBtn.click();
+    await app.flush();
+    expect(app.fetchCalls).toContainEqual({
+      url: "/api/oauth/clients/cleanup",
+      method: "POST",
+    });
+    expect(app.el("said").textContent).toBe("Removed 1 unused app(s).");
+    expect(
+      app.el("oauth-apps-list").findAll((n) => n.classList.contains("oauth-app")),
+    ).toHaveLength(2);
+    expect(cleanupBtn.hidden).toBe(true);
   });
 });
 

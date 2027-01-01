@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
+import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
@@ -13,7 +14,7 @@ import { cors } from "hono/cors";
 import { ExternalIdpAuth } from "../auth/external-idp.js";
 import { InboundOAuthServer } from "../auth/oauth-server.js";
 import { NodeRegistry } from "../hub/registry.js";
-import { AuditLogger } from "../infra/audit.js";
+import { AuditLogger, type CallerIdentity } from "../infra/audit.js";
 import { createBearerVerifier, readTokenOrThrow } from "../infra/auth.js";
 import { loadConfig } from "../infra/config.js";
 import { createMcpServer } from "../mcp/server.js";
@@ -144,8 +145,22 @@ if (stdioMode) {
     refreshTokenTtlSec: config.oauthServer.refreshTokenTtlSec,
     staticClient: config.oauthServer.staticClient,
   });
+  const authenticateBearer = (
+    authHeader: string | undefined,
+    options?: { recordUsage?: boolean },
+  ): CallerIdentity | null => {
+    if (verifyStaticBearer(authHeader)) {
+      return {
+        auth_type: "static_token",
+        client_id: null,
+        client_name: null,
+        alias: null,
+      };
+    }
+    return inboundOAuth.validateAccessToken(authHeader, options);
+  };
   const isAuthorized = (authHeader: string | undefined) =>
-    verifyStaticBearer(authHeader) || inboundOAuth.verifyAccessToken(authHeader);
+    Boolean(authenticateBearer(authHeader, { recordUsage: false }));
   const fleetUi = new FleetDashboardUI({
     oauthProvider: inboundOAuth,
     nodeRegistry,
@@ -282,7 +297,7 @@ if (stdioMode) {
     "*",
     cors({
       origin: "*",
-      allowMethods: ["GET", "POST", "DELETE", "OPTIONS"],
+      allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
       allowHeaders: [
         "Content-Type",
         "Authorization",
@@ -394,12 +409,21 @@ if (stdioMode) {
   });
 
   app.all("/mcp", async (c) => {
-    if (!isAuthorized(c.req.header("authorization"))) {
+    const caller = authenticateBearer(c.req.header("authorization"), {
+      recordUsage: c.req.method === "POST",
+    });
+    if (!caller) {
       if (inboundOAuth.enabled) {
         c.header("WWW-Authenticate", inboundOAuth.getWwwAuthenticateHeader(c));
       }
       return c.text("Unauthorized", 401);
     }
+    const authInfo: AuthInfo = {
+      token: "",
+      clientId: caller.client_id ?? caller.auth_type,
+      scopes: [],
+      extra: { caller },
+    };
 
     const sessionId = c.req.header("mcp-session-id");
 
@@ -433,7 +457,7 @@ if (stdioMode) {
           sessions.get(sessionId) ??
           (await rehydrateSession(sessionId, c.req.header("mcp-protocol-version")));
         touchSession(sessionId, entry);
-        return entry.transport.handleRequest(c.req.raw, { parsedBody: body });
+        return entry.transport.handleRequest(c.req.raw, { parsedBody: body, authInfo });
       }
 
       if (!isInitializeRequest(body)) {
@@ -466,7 +490,7 @@ if (stdioMode) {
       };
 
       await mcpServer.connect(transport);
-      return transport.handleRequest(c.req.raw, { parsedBody: body });
+      return transport.handleRequest(c.req.raw, { parsedBody: body, authInfo });
     }
 
     if (c.req.method === "GET" || c.req.method === "DELETE") {
@@ -479,10 +503,10 @@ if (stdioMode) {
           return c.body(null, 204);
         }
         const entry = await rehydrateSession(sessionId, c.req.header("mcp-protocol-version"));
-        return entry.transport.handleRequest(c.req.raw);
+        return entry.transport.handleRequest(c.req.raw, { authInfo });
       }
       touchSession(sessionId, existing);
-      return existing.transport.handleRequest(c.req.raw);
+      return existing.transport.handleRequest(c.req.raw, { authInfo });
     }
 
     return c.text("Method Not Allowed", 405, { Allow: "GET, POST, DELETE, OPTIONS" });

@@ -72,6 +72,7 @@ export const DASHBOARD_CLIENT = String.raw`
   var fmtMinute = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   var fmtSecond = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
   var fmtDay = new Intl.DateTimeFormat(locale, { weekday: "long", month: "long", day: "numeric" });
+  var fmtDateShort = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   var fmtFull = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" });
 
   /* Chinese copy puts a space between Chinese characters and digits; Intl does not. */
@@ -138,13 +139,54 @@ export const DASHBOARD_CLIENT = String.raw`
     return hit ? hit[0] : "server";
   }
 
+  function shortClientId(id) {
+    var s = String(id || "");
+    if (s.length <= 14) return s;
+    return s.slice(0, 10) + "…" + s.slice(-4);
+  }
+  function callerSummary(r) {
+    if (r.authType === "oauth" || r.clientId) {
+      var label = r.clientAlias || r.clientName || "";
+      var sid = r.clientId ? shortClientId(r.clientId) : "";
+      if (label && sid) return label + " (" + sid + ")";
+      return label || sid;
+    }
+    if (r.authType === "static_token") return t("caller_static_token");
+    if (r.authType === "ui_session") return r.clientName ? t("caller_ui_session") + " (" + r.clientName + ")" : t("caller_ui_session");
+    return "";
+  }
+  function callerDetail(r) {
+    if (r.authType === "oauth" || r.clientId) {
+      var label = r.clientAlias || r.clientName || "";
+      if (r.clientAlias && r.clientName && r.clientAlias !== r.clientName) {
+        label = r.clientAlias + " (" + r.clientName + ")";
+      }
+      if (label && r.clientId) return label + " · " + r.clientId;
+      return label || r.clientId || "";
+    }
+    return callerSummary(r);
+  }
+
   /* One record of the activity list, in the shape the page needs. */
   function readEntries() {
     var seen = {};
     return ((data && data.audit) || []).map(function (e) {
       var args = e.args || {};
       var asked = e.node || args.node;
-      var r = { at: new Date(e.ts), tool: e.tool || "", event: e.event || "", out: typeof e.out === "string" ? e.out : "", error: e.error ? String(e.error) : "", ms: e.duration_ms, cwd: args.cwd, session: args.session_id };
+      var r = {
+        at: new Date(e.ts),
+        tool: e.tool || "",
+        event: e.event || "",
+        out: typeof e.out === "string" ? e.out : "",
+        error: e.error ? String(e.error) : "",
+        ms: e.duration_ms,
+        cwd: args.cwd,
+        session: args.session_id,
+        authType: e.auth_type || "",
+        clientId: e.client_id || "",
+        clientName: e.client_name || "",
+        clientAlias: e.client_alias || ""
+      };
       if (r.tool) {
         r.machine = asked && (e.node || nodeById(asked)) ? asked : r.tool === "list_nodes" ? "" : localId();
         r.text = args.command || args.code || "";
@@ -157,7 +199,7 @@ export const DASHBOARD_CLIENT = String.raw`
         r.bad = e.ok === false;
       } else {
         r.machine = e.node || "";
-        r.text = T["event_" + r.event] ? t("event_" + r.event, { name: e.node || e.client_name || "" }) : r.event;
+        r.text = T["event_" + r.event] ? t("event_" + r.event, { name: e.node || e.client_alias || e.client_name || shortClientId(e.client_id) || "" }) : r.event;
         r.bad = r.event === "ui_login_failed" || r.event === "oauth_authorize_denied_bad_password";
       }
       var key = [e.ts, r.tool || r.event, r.machine, e.duration_ms, r.text].join("|");
@@ -214,7 +256,7 @@ export const DASHBOARD_CLIENT = String.raw`
 
   function haystack(r) {
     var n = nodeById(r.machine) || {};
-    return [r.text, r.out, r.error, r.tool, r.machine, n.description, n.hostname, n.platform, n.target, n.url].concat(n.tags || []).join(" ").toLowerCase();
+    return [r.text, r.out, r.error, r.tool, r.machine, r.clientAlias, r.clientName, r.clientId, callerSummary(r), n.description, n.hostname, n.platform, n.target, n.url].concat(n.tags || []).join(" ").toLowerCase();
   }
   function visible() {
     var words = filter.q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -891,6 +933,13 @@ export const DASHBOARD_CLIENT = String.raw`
     }
     var where = el("span", "where", r.machine);
     main.appendChild(el("code", "cmd", r.text));
+    var callerShort = callerSummary(r);
+    var callerFull = callerDetail(r);
+    if (callerShort) {
+      var callerEl = el("span", "rec-caller", callerShort);
+      callerEl.title = callerFull;
+      main.appendChild(callerEl);
+    }
     if (r.error) main.appendChild(el("span", "why", r.error));
     var row = el("details", "rec" + (r.bad ? " bad" : "")), head = el("summary");
     /* Dragging over an open record selects its text; only a plain click closes it. */
@@ -903,6 +952,7 @@ export const DASHBOARD_CLIENT = String.raw`
     if (r.bad && !r.error && !r.out) body.appendChild(el("p", "note", t("failed_no_reason")));
     fact(dl, t("row_time"), fmtFull.format(r.at));
     fact(dl, t("row_tool"), r.tool);
+    fact(dl, t("row_caller"), callerFull);
     fact(dl, t("row_directory"), r.cwd);
     fact(dl, t("row_session"), r.session);
     body.appendChild(dl);
@@ -1200,9 +1250,46 @@ export const DASHBOARD_CLIENT = String.raw`
 
   var menu = $("menu");
   var oauthLoading = false;
+  var oauthClients = null;
+  var editingOAuthId = "";
+  var cleanupBtn = $("oauth-apps-cleanup");
   function redirectHost(uris) {
     if (!Array.isArray(uris) || !uris.length) return "";
     try { return new URL(uris[0]).host; } catch (e) { return String(uris[0]); }
+  }
+  function unusedOAuthCount(clients) {
+    if (!Array.isArray(clients)) return 0;
+    return clients.filter(function (c) { return !c.is_static && !(c.active_tokens > 0); }).length;
+  }
+  if (cleanupBtn) {
+    cleanupBtn.addEventListener("click", function () {
+      var n = unusedOAuthCount(oauthClients);
+      if (!n) return;
+      if (!window.confirm(t("oauth_apps_cleanup_confirm", { count: n }))) return;
+      cleanupBtn.disabled = true;
+      setText(cleanupBtn, t("oauth_apps_cleaning"));
+      fetch("/api/oauth/clients/cleanup", { method: "POST" })
+        .then(function (r) {
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          return r.json();
+        })
+        .then(function (body) {
+          cleanupBtn.disabled = false;
+          var removed = body && typeof body.removed_count === "number" ? body.removed_count : n;
+          announce(t("oauth_apps_cleaned", { count: removed }));
+          loadOAuthApps();
+          load();
+        })
+        .catch(function () {
+          cleanupBtn.disabled = false;
+          var note = $("oauth-apps-note");
+          if (note) {
+            note.hidden = false;
+            setText(note, t("oauth_apps_error"));
+          }
+          renderOAuthApps(oauthClients, null);
+        });
+    });
   }
   function renderOAuthApps(clients, errMsg) {
     var box = $("oauth-apps");
@@ -1210,9 +1297,20 @@ export const DASHBOARD_CLIENT = String.raw`
     var note = $("oauth-apps-note");
     if (!box || !list || !note) return;
     var oauth = (data && data.hub && data.hub.oauth) || {};
-    if (oauth.enabled === false) { box.hidden = true; return; }
+    if (oauth.enabled === false) {
+      box.hidden = true;
+      if (cleanupBtn) cleanupBtn.hidden = true;
+      return;
+    }
     box.hidden = false;
     list.textContent = "";
+    if (clients) oauthClients = clients;
+    var unused = unusedOAuthCount(clients);
+    if (cleanupBtn) {
+      cleanupBtn.hidden = unused === 0;
+      cleanupBtn.disabled = false;
+      if (unused > 0) setText(cleanupBtn, t("oauth_apps_cleanup", { count: unused }));
+    }
     if (errMsg) {
       note.hidden = false;
       setText(note, errMsg);
@@ -1232,44 +1330,136 @@ export const DASHBOARD_CLIENT = String.raw`
     clients.forEach(function (c) {
       var li = el("li", "oauth-app");
       var info = el("div", "oauth-app-info");
-      var name = c.client_name || c.client_id;
+      var origName = c.client_name || c.client_id;
+      var displayName = c.alias || origName;
+      var head = el("div", "oauth-app-head");
       var nameEl = el("span", "oauth-app-name");
-      setText(nameEl, name);
-      nameEl.title = name;
+      setText(nameEl, displayName);
+      nameEl.title = c.alias && c.alias !== origName ? c.alias + " (" + origName + ")" : origName;
+      head.appendChild(nameEl);
+      if (c.alias && c.alias !== origName) {
+        var origEl = el("span", "oauth-app-orig", "(" + origName + ")");
+        origEl.title = origName;
+        head.appendChild(origEl);
+      }
+      var idBtn = el("button", "oauth-app-id", shortClientId(c.client_id));
+      idBtn.type = "button";
+      idBtn.title = t("oauth_app_copy_id", { id: c.client_id });
+      idBtn.addEventListener("click", function () { copy(c.client_id, idBtn); });
+      head.appendChild(idBtn);
+
       var parts = [];
       var host = redirectHost(c.redirect_uris);
       if (host) parts.push(host);
       if (c.is_static) parts.push(t("oauth_app_static"));
       parts.push(c.active_tokens > 0 ? t("oauth_app_tokens", { count: c.active_tokens }) : t("oauth_app_expired"));
+      if (c.request_count > 0) parts.push(t("oauth_app_requests", { count: c.request_count }));
       var metaEl = el("span", "oauth-app-meta");
       setText(metaEl, parts.join(" · "));
-      metaEl.title = (c.redirect_uris || []).join(", ");
-      add(info, nameEl, metaEl);
-      var btn = el("button", "btn");
-      btn.type = "button";
-      setText(btn, t("oauth_app_revoke"));
-      btn.addEventListener("click", function () {
-        if (!window.confirm(t("oauth_app_revoke_confirm", { name: name }))) return;
-        btn.disabled = true;
-        setText(btn, t("oauth_app_revoking"));
+      metaEl.title = (c.redirect_uris || []).join("\n");
+
+      var dateParts = [];
+      if (c.created_at) {
+        dateParts.push(t("oauth_app_registered", { time: fmtDateShort.format(new Date(c.created_at)) }));
+      }
+      dateParts.push(c.last_used_at ? t("oauth_app_last_used", { time: ago(c.last_used_at) }) : t("oauth_app_never_used"));
+      var datesEl = el("span", "oauth-app-dates");
+      setText(datesEl, dateParts.join(" · "));
+      var dateTitles = [];
+      if (c.created_at) dateTitles.push(t("oauth_app_registered", { time: fmtFull.format(new Date(c.created_at)) }));
+      if (c.last_used_at) dateTitles.push(t("oauth_app_last_used", { time: fmtFull.format(new Date(c.last_used_at)) }));
+      datesEl.title = dateTitles.join("\n");
+
+      add(info, head, metaEl, datesEl);
+      li.appendChild(info);
+
+      if (editingOAuthId === c.client_id) {
+        var editRow = el("div", "oauth-app-edit");
+        var input = el("input", "pill oauth-alias-input");
+        input.type = "text";
+        input.maxLength = 120;
+        input.value = c.alias || "";
+        input.placeholder = t("oauth_app_alias_placeholder");
+        input.setAttribute("aria-label", t("oauth_app_alias_placeholder"));
+        var saveBtn = el("button", "btn", t("oauth_app_save"));
+        saveBtn.type = "button";
+        var cancelBtn = el("button", "btn", t("oauth_app_cancel"));
+        cancelBtn.type = "button";
+        function submitAlias() {
+          saveBtn.disabled = true;
+          cancelBtn.disabled = true;
+          var nextAlias = input.value.trim();
+          fetch("/api/oauth/clients/" + encodeURIComponent(c.client_id), {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ alias: nextAlias || null }),
+          })
+            .then(function (r) {
+              if (!r.ok) throw new Error("HTTP " + r.status);
+              return r.json();
+            })
+            .then(function (body) {
+              editingOAuthId = "";
+              var savedName = (body && body.alias) || origName;
+              announce(t("oauth_app_alias_saved", { name: savedName }));
+              loadOAuthApps();
+            })
+            .catch(function () {
+              saveBtn.disabled = false;
+              cancelBtn.disabled = false;
+              note.hidden = false;
+              setText(note, t("oauth_apps_error"));
+            });
+        }
+        saveBtn.addEventListener("click", submitAlias);
+        cancelBtn.addEventListener("click", function () {
+          editingOAuthId = "";
+          renderOAuthApps(oauthClients, null);
+        });
+        input.addEventListener("keydown", function (e) {
+          if (e.key === "Enter") { e.preventDefault(); submitAlias(); }
+          else if (e.key === "Escape") { e.stopPropagation(); editingOAuthId = ""; renderOAuthApps(oauthClients, null); }
+        });
+        add(editRow, input, saveBtn, cancelBtn);
+        li.appendChild(editRow);
+      }
+
+      var acts = el("div", "oauth-app-acts");
+      var renameBtn = el("button", "btn", t("oauth_app_rename"));
+      renameBtn.type = "button";
+      renameBtn.addEventListener("click", function () {
+        editingOAuthId = editingOAuthId === c.client_id ? "" : c.client_id;
+        renderOAuthApps(oauthClients, null);
+      });
+      var isStatic = Boolean(c.is_static);
+      var revokeLabel = t(isStatic ? "oauth_app_clear_tokens" : "oauth_app_revoke_delete");
+      var revokeBtn = el("button", "btn danger", revokeLabel);
+      revokeBtn.type = "button";
+      revokeBtn.addEventListener("click", function () {
+        var confirmKey = isStatic ? "oauth_app_clear_confirm" : "oauth_app_revoke_delete_confirm";
+        if (!window.confirm(t(confirmKey, { name: displayName }))) return;
+        revokeBtn.disabled = true;
+        setText(revokeBtn, t(isStatic ? "oauth_app_clearing" : "oauth_app_revoking"));
         fetch("/api/oauth/clients/" + encodeURIComponent(c.client_id), { method: "DELETE" })
           .then(function (r) {
             if (!r.ok) throw new Error("HTTP " + r.status);
             return r.json();
           })
           .then(function () {
-            say(t("oauth_app_revoked", { name: name }));
+            if (editingOAuthId === c.client_id) editingOAuthId = "";
+            announce(t(isStatic ? "oauth_app_cleared" : "oauth_app_revoked", { name: displayName }));
             loadOAuthApps();
             load();
           })
           .catch(function () {
-            btn.disabled = false;
-            setText(btn, t("oauth_app_revoke"));
+            revokeBtn.disabled = false;
+            setText(revokeBtn, revokeLabel);
             note.hidden = false;
             setText(note, t("oauth_apps_error"));
           });
       });
-      add(li, info, btn);
+      add(acts, renameBtn, revokeBtn);
+      li.appendChild(acts);
       list.appendChild(li);
     });
   }

@@ -3,7 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { NodeRegistry } from "../hub/registry.js";
-import type { AuditLogger } from "../infra/audit.js";
+import type { AuditLogger, CallerIdentity } from "../infra/audit.js";
 import { extractOutputFromMcpResult, summarizeAuditOutput } from "../infra/audit-summary.js";
 import { BgWakeManager, type RemoteBgStatusPayload } from "../runtime/bg-wake.js";
 import { attachEphemeralImageUrls, type EphemeralImageStore } from "../runtime/ephemeral-images.js";
@@ -91,9 +91,46 @@ function parseJsonToolResult(result: CallToolResult): Record<string, unknown> | 
   }
 }
 
+function callerAuditFields(caller?: CallerIdentity): Partial<CallerIdentity> & {
+  client_alias?: string;
+} {
+  if (!caller) return {};
+  return {
+    auth_type: caller.auth_type,
+    ...(caller.client_id ? { client_id: caller.client_id } : {}),
+    ...(caller.client_name ? { client_name: caller.client_name } : {}),
+    ...(caller.alias ? { client_alias: caller.alias } : {}),
+  };
+}
+
+function extractCaller(extra?: {
+  authInfo?: { extra?: Record<string, unknown> };
+}): CallerIdentity | undefined {
+  const raw = extra?.authInfo?.extra?.caller;
+  if (!raw || typeof raw !== "object") return undefined;
+  const candidate = raw as Partial<CallerIdentity>;
+  if (
+    candidate.auth_type !== "oauth" &&
+    candidate.auth_type !== "static_token" &&
+    candidate.auth_type !== "ui_session"
+  ) {
+    return undefined;
+  }
+  return {
+    auth_type: candidate.auth_type,
+    client_id: typeof candidate.client_id === "string" ? candidate.client_id : null,
+    client_name: typeof candidate.client_name === "string" ? candidate.client_name : null,
+    alias: typeof candidate.alias === "string" ? candidate.alias : null,
+  };
+}
+
 export function createLocalToolExecutor(
   deps: Omit<McpServerDeps, "nodeRegistry">,
-): (toolName: string, args: Record<string, unknown>) => Promise<CallToolResult> {
+): (
+  toolName: string,
+  args: Record<string, unknown>,
+  caller?: CallerIdentity,
+) => Promise<CallToolResult> {
   const {
     shellRuntime,
     jsRepl,
@@ -107,7 +144,11 @@ export function createLocalToolExecutor(
     localNodeId = "local",
   } = deps;
 
-  return async (toolName: string, args: Record<string, unknown>): Promise<CallToolResult> => {
+  return async (
+    toolName: string,
+    args: Record<string, unknown>,
+    caller?: CallerIdentity,
+  ): Promise<CallToolResult> => {
     const callStarted = Date.now();
     if (shellEnvReady) {
       await shellEnvReady;
@@ -191,6 +232,7 @@ export function createLocalToolExecutor(
             ok: res.ok,
             duration_ms: Date.now() - callStarted,
             ...(out ? { out } : {}),
+            ...callerAuditFields(caller),
           });
           const content: CallToolResult["content"] = [
             { type: "text", text: JSON.stringify(res, null, 2) },
@@ -223,6 +265,7 @@ export function createLocalToolExecutor(
             ok: true,
             duration_ms: Date.now() - callStarted,
             ...(out ? { out } : {}),
+            ...callerAuditFields(caller),
           });
           return {
             isError: false,
@@ -264,6 +307,7 @@ export function createLocalToolExecutor(
         ok: !isError,
         duration_ms: Date.now() - callStarted,
         ...(out ? { out } : {}),
+        ...callerAuditFields(caller),
       });
       return jsonToolResult(payload, isError);
     } catch (err) {
@@ -274,6 +318,7 @@ export function createLocalToolExecutor(
         ok: false,
         error,
         duration_ms: Date.now() - callStarted,
+        ...callerAuditFields(caller),
       });
       return jsonToolResult({ ok: false, error }, true);
     }
@@ -308,6 +353,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
   const executeToolInner = async (
     toolName: string,
     rawArgs: Record<string, unknown>,
+    caller?: CallerIdentity,
   ): Promise<CallToolResult> => {
     if (hubEnabled && nodeRegistry) {
       const requestedNode = typeof rawArgs.node === "string" ? rawArgs.node : undefined;
@@ -338,6 +384,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
               ok: !result.isError,
               duration_ms: Date.now() - callStarted,
               ...(out ? { out } : {}),
+              ...callerAuditFields(caller),
             });
             if (!result.isError && wantWake) {
               const parsed = parseJsonToolResult(result);
@@ -388,6 +435,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
             ok: !result.isError,
             duration_ms: Date.now() - callStarted,
             ...(out ? { out } : {}),
+            ...callerAuditFields(caller),
           });
           if (
             toolName === "shell_bg_status" &&
@@ -412,14 +460,15 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
             ok: false,
             error,
             duration_ms: Date.now() - callStarted,
+            ...callerAuditFields(caller),
           });
           return jsonToolResult({ ok: false, node: targetNodeId, error }, true);
         }
       }
-      return executeLocal(toolName, forwardArgs);
+      return executeLocal(toolName, forwardArgs, caller);
     }
 
-    return executeLocal(toolName, rawArgs);
+    return executeLocal(toolName, rawArgs, caller);
   };
 
   const mergeAttachedImage = (
@@ -482,6 +531,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
   const executeTool = async (
     toolName: string,
     rawArgs: Record<string, unknown>,
+    caller?: CallerIdentity,
   ): Promise<CallToolResult> => {
     let result: CallToolResult;
     if (
@@ -491,15 +541,15 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
     ) {
       const attachPath = rawArgs.attach_image_path.trim();
       const { attach_image_path: _omittedAttach, ...shellArgs } = rawArgs;
-      result = await executeToolInner(toolName, shellArgs);
+      result = await executeToolInner(toolName, shellArgs, caller);
       const imgArgs: Record<string, unknown> = { path: attachPath };
       if (typeof rawArgs.node === "string") {
         imgArgs.node = rawArgs.node;
       }
-      const imgResult = await executeToolInner("read_image", imgArgs);
+      const imgResult = await executeToolInner("read_image", imgArgs, caller);
       result = mergeAttachedImage(result, imgResult, attachPath);
     } else {
-      result = await executeToolInner(toolName, rawArgs);
+      result = await executeToolInner(toolName, rawArgs, caller);
     }
     if (deps.ephemeralImages && deps.publicUrl) {
       return attachEphemeralImageUrls(result, deps.ephemeralImages, deps.publicUrl);
@@ -532,7 +582,19 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
         },
         inputSchema: {},
       },
-      async () => jsonToolResult({ ok: true, ...nodeRegistry.listNodes() }),
+      async (_args, extra) => {
+        const callStarted = Date.now();
+        const payload = { ok: true, ...nodeRegistry.listNodes() };
+        const out = summarizeAuditOutput("list_nodes", payload, true);
+        auditLogger?.write({
+          tool: "list_nodes",
+          ok: true,
+          duration_ms: Date.now() - callStarted,
+          ...(out ? { out } : {}),
+          ...callerAuditFields(extractCaller(extra)),
+        });
+        return jsonToolResult(payload);
+      },
     );
   }
 
@@ -594,7 +656,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
           ),
       }),
     },
-    (args) => executeTool("shell_exec", args),
+    (args, extra) => executeTool("shell_exec", args, extractCaller(extra)),
   );
 
   server.registerTool(
@@ -615,7 +677,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
           .describe("Session ID to reset (use '*' to clear all sessions)."),
       }),
     },
-    (args) => executeTool("shell_session_reset", args),
+    (args, extra) => executeTool("shell_session_reset", args, extractCaller(extra)),
   );
 
   server.registerTool(
@@ -671,7 +733,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
           ),
       }),
     },
-    (args) => executeTool("shell_bg_start", args),
+    (args, extra) => executeTool("shell_bg_start", args, extractCaller(extra)),
   );
 
   server.registerTool(
@@ -697,7 +759,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
           .describe("Max trailing bytes of stdout/stderr to return (default 16384)."),
       }),
     },
-    (args) => executeTool("shell_bg_status", args),
+    (args, extra) => executeTool("shell_bg_status", args, extractCaller(extra)),
   );
 
   server.registerTool(
@@ -731,7 +793,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
           .describe("If true, redact input in audit logs (use for passwords or TOTP codes)."),
       }),
     },
-    (args) => executeTool("shell_bg_input", args),
+    (args, extra) => executeTool("shell_bg_input", args, extractCaller(extra)),
   );
 
   server.registerTool(
@@ -753,7 +815,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
           .describe("Signal to send (default SIGTERM)."),
       }),
     },
-    (args) => executeTool("shell_bg_kill", args),
+    (args, extra) => executeTool("shell_bg_kill", args, extractCaller(extra)),
   );
 
   server.registerTool(
@@ -801,7 +863,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
           .describe("Max bytes returned for result and console output each (default 65536)."),
       }),
     },
-    (args) => executeTool("js_eval", args),
+    (args, extra) => executeTool("js_eval", args, extractCaller(extra)),
   );
 
   server.registerTool(
@@ -822,7 +884,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
           .describe("JS REPL session ID to reset (use '*' to clear all sessions)."),
       }),
     },
-    (args) => executeTool("js_reset", args),
+    (args, extra) => executeTool("js_reset", args, extractCaller(extra)),
   );
 
   if (hubEnabled) {
@@ -847,7 +909,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
             ),
         }),
       },
-      (args) => executeTool("read_image", args),
+      (args, extra) => executeTool("read_image", args, extractCaller(extra)),
     );
   }
 
@@ -864,7 +926,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
       },
       inputSchema: withNodeParam({}),
     },
-    (args) => executeTool("host_status", args),
+    (args, extra) => executeTool("host_status", args, extractCaller(extra)),
   );
 
   return server;

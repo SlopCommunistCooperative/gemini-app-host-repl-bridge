@@ -41,6 +41,7 @@ export function renderDashboardPage({
         <div class="oauth-apps" id="oauth-apps" hidden>
           <div class="oauth-apps-head">
             <h3>${t("oauth_apps_title")}</h3>
+            <button type="button" class="btn oauth-cleanup-btn" id="oauth-apps-cleanup" hidden></button>
           </div>
           <p class="oauth-apps-note" id="oauth-apps-note" hidden></p>
           <ul class="oauth-apps-list" id="oauth-apps-list"></ul>
