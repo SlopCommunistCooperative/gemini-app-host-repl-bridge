@@ -74,8 +74,39 @@ jobs:
       - name: Run Shizuku unit tests
         working-directory: android/shizuku
         run: ./gradlew --no-daemon testDebugUnitTest
+      - name: Decode Android release keystore (when available)
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          if [ -n "$SIGNING_KEYSTORE_BASE64" ] && [ -n "$SIGNING_KEYSTORE_PASSWORD" ] && [ -n "$SIGNING_KEY_ALIAS" ] && [ -n "$SIGNING_KEY_PASSWORD" ]; then
+            KEYSTORE_PATH="${RUNNER_TEMP}/release.keystore"
+            printf '%s' "$SIGNING_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > "$KEYSTORE_PATH"
+            chmod 600 "$KEYSTORE_PATH"
+            echo "SIGNING_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+            echo "REQUIRE_RELEASE_SIGNING=true" >> "$GITHUB_ENV"
+          fi
       - name: Build Shizuku APK
-        run: ./android/build-shizuku-apk.sh arm64
+        env:
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          ./android/build-shizuku-apk.sh arm64
+          if [ "${REQUIRE_RELEASE_SIGNING:-}" = "true" ]; then
+            APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+            CERTS="$("$APKSIGNER" verify --print-certs dist/host-repl-agent-shizuku-arm64.apk)"
+            echo "$CERTS"
+            if echo "$CERTS" | grep -q "CN=Android Debug"; then
+              echo "ERROR: APK was signed with Android Debug keystore!" >&2
+              exit 1
+            fi
+          fi
+      - name: Clean up release keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/release.keystore"
       - name: Upload Shizuku APK
         uses: actions/upload-artifact@v4
         with:
