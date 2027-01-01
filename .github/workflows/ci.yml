@@ -71,6 +71,9 @@ jobs:
         with:
           go-version: "1.24"
           cache-dependency-path: agent-go/go.mod
+      - name: Run Shizuku unit tests
+        working-directory: android/shizuku
+        run: ./gradlew --no-daemon testDebugUnitTest
       - name: Build Shizuku APK
         run: ./android/build-shizuku-apk.sh arm64
       - name: Upload Shizuku APK
