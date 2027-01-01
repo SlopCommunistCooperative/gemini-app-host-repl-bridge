@@ -86,7 +86,7 @@ The script builds the Go agent statically for Android, injects it into the APK a
 dist/host-repl-agent-shizuku-arm64.apk
 ```
 
-The release APK is signed with the local Android debug keystore so it can be sideloaded directly.
+When `SIGNING_KEYSTORE_PATH`, `SIGNING_KEYSTORE_PASSWORD`, `SIGNING_KEY_ALIAS`, and `SIGNING_KEY_PASSWORD` are set (as in GitHub Actions releases), the release APK is signed with that fixed release keystore; local builds without those variables fall back to the Android debug keystore.
 
 ### Install on the phone
 

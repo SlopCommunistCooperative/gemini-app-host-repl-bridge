@@ -74,7 +74,30 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
 
+      - name: Decode Android release keystore
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          for var in SIGNING_KEYSTORE_BASE64 SIGNING_KEYSTORE_PASSWORD SIGNING_KEY_ALIAS SIGNING_KEY_PASSWORD; do
+            if [ -z "${!var}" ]; then
+              echo "ERROR: Missing required signing secret: $var" >&2
+              exit 1
+            fi
+          done
+          KEYSTORE_PATH="${RUNNER_TEMP}/release.keystore"
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          echo "SIGNING_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          echo "REQUIRE_RELEASE_SIGNING=true" >> "$GITHUB_ENV"
+
       - name: Build Magisk zips, Shizuku APKs & standalone binaries
+        env:
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           mkdir -p release-assets
           for arch in arm64 arm x86_64; do
@@ -85,8 +108,32 @@ jobs:
             ./android/build-shizuku-apk.sh "$arch" "${{ steps.meta.outputs.version }}" "${{ steps.meta.outputs.version_code }}"
             cp "dist/host-repl-agent-shizuku-${arch}.apk" "release-assets/host-repl-agent-shizuku-${arch}-${{ steps.meta.outputs.version }}.apk"
           done
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$APKSIGNER"
+          FIRST_DIGEST=""
+          for apk in release-assets/host-repl-agent-shizuku-*.apk; do
+            CERTS="$("$APKSIGNER" verify --print-certs "$apk")"
+            echo "=== $apk ==="
+            echo "$CERTS"
+            if echo "$CERTS" | grep -q "CN=Android Debug"; then
+              echo "ERROR: $apk was signed with Android Debug keystore!" >&2
+              exit 1
+            fi
+            DIGEST="$(echo "$CERTS" | awk '/certificate SHA-256 digest:/ {print $NF; exit}')"
+            test -n "$DIGEST"
+            if [ -z "$FIRST_DIGEST" ]; then
+              FIRST_DIGEST="$DIGEST"
+            elif [ "$DIGEST" != "$FIRST_DIGEST" ]; then
+              echo "ERROR: APK certificate digest mismatch on $apk" >&2
+              exit 1
+            fi
+          done
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
           ls -lh release-assets
+
+      - name: Clean up release keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/release.keystore"
 
       - name: Create or update GitHub Release
         env:
