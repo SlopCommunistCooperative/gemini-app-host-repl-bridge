@@ -4,6 +4,7 @@ import android.os.Build
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.IOException
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.InetAddress
@@ -52,6 +53,9 @@ object OAuthPairingClient {
     private const val CONNECT_TIMEOUT_MS = 12_000
     private const val READ_TIMEOUT_MS = 20_000
     private const val CALLBACK_TIMEOUT_MS = 180_000
+    private const val LOOPBACK_BACKLOG = 8
+    private const val MAX_REQUEST_HEADER_LINES = 64
+    private val LOOPBACK_IPV4: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
 
     fun normalizeHubUrl(raw: String): String {
         val trimmed = raw.trim().trimEnd('/')
@@ -128,7 +132,7 @@ object OAuthPairingClient {
     }
 
     fun openLoopbackSocket(): ServerSocket {
-        return ServerSocket(0, 1, InetAddress.getLoopbackAddress()).apply {
+        return ServerSocket(0, LOOPBACK_BACKLOG, LOOPBACK_IPV4).apply {
             soTimeout = CALLBACK_TIMEOUT_MS
         }
     }
@@ -188,35 +192,47 @@ object OAuthPairingClient {
             } catch (_: SocketTimeoutException) {
                 throw OAuthPairingException("Authorization timed out.")
             }
-            socket.use { s ->
-                s.soTimeout = 5_000
-                val reader = BufferedReader(InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8))
-                val requestLine = reader.readLine().orEmpty()
-                // Ignore browser favicon/preflight requests and keep waiting for /callback
-                val path = requestLine.split(" ").getOrNull(1).orEmpty()
-                if (!path.startsWith("/callback")) {
-                    writeSimpleHtml(s, 404, "Not found")
-                    return@use
+            try {
+                socket.use { s ->
+                    s.soTimeout = 5_000
+                    val reader = BufferedReader(InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8))
+                    val requestLine = reader.readLine().orEmpty()
+                    if (requestLine.isBlank()) {
+                        return@use
+                    }
+                    var headerLines = 0
+                    while (headerLines++ < MAX_REQUEST_HEADER_LINES) {
+                        val line = reader.readLine()
+                        if (line.isNullOrEmpty()) break
+                    }
+                    val path = requestLine.split(" ").getOrNull(1).orEmpty()
+                    val route = path.substringBefore('?')
+                    if (route != "/callback") {
+                        writeSimpleHtml(s, 404, "Not found")
+                        return@use
+                    }
+                    val params = parseQuery(path.substringAfter('?', ""))
+                    val err = params["error"]
+                    if (!err.isNullOrBlank()) {
+                        val desc = params["error_description"].orEmpty().ifBlank { err }
+                        writeSimpleHtml(s, 400, "Authorization failed: $desc. You can close this tab.")
+                        throw OAuthPairingException("Authorization denied: $desc")
+                    }
+                    val state = params["state"]
+                    val code = params["code"]
+                    if (state != expectedState || code.isNullOrBlank()) {
+                        writeSimpleHtml(s, 400, "Invalid authorization response. You can close this tab.")
+                        throw OAuthPairingException("Invalid OAuth callback state or missing code.")
+                    }
+                    writeSimpleHtml(
+                        s,
+                        200,
+                        "Authorization complete. Return to Host REPL Agent to finish node setup.",
+                    )
+                    return code
                 }
-                val params = parseQuery(path.substringAfter('?', ""))
-                val err = params["error"]
-                if (!err.isNullOrBlank()) {
-                    val desc = params["error_description"].orEmpty().ifBlank { err }
-                    writeSimpleHtml(s, 400, "Authorization failed: $desc. You can close this tab.")
-                    throw OAuthPairingException("Authorization denied: $desc")
-                }
-                val state = params["state"]
-                val code = params["code"]
-                if (state != expectedState || code.isNullOrBlank()) {
-                    writeSimpleHtml(s, 400, "Invalid authorization response. You can close this tab.")
-                    throw OAuthPairingException("Invalid OAuth callback state or missing code.")
-                }
-                writeSimpleHtml(
-                    s,
-                    200,
-                    "Authorization complete. Return to Host REPL Agent to finish node setup.",
-                )
-                return code
+            } catch (_: IOException) {
+                continue
             }
         }
     }
@@ -402,6 +418,7 @@ object OAuthPairingClient {
             write(bytes)
             flush()
         }
+        runCatching { socket.shutdownOutput() }
     }
 
     private fun parseQuery(query: String): Map<String, String> {
